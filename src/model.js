@@ -1,0 +1,95 @@
+export const uid = () => crypto.randomUUID();
+export const now = () => new Date().toISOString();
+export const copy = value => structuredClone(value);
+export const types = {course:'课程作业', club:'社团活动', contest:'竞赛', personal:'个人项目'};
+export const examples = {
+  course:'小组做了校园二手交易原型，我负责访谈和页面。',
+  club:'负责社团招新推文和报名整理，与同学协作完成现场签到。',
+  contest:'和队友参加了建模竞赛，我负责数据清洗和图表。',
+  personal:'做了一个记账网页，编写录入和分类统计页面。'
+};
+export const fields = {name:'姓名', school:'学校', major:'专业', grade:'年级或预计毕业时间', target:'求职方向', contact:'联系方式', links:'作品链接'};
+export const templates = [
+  {id:'clean', name:'简洁单栏', detail:'适合第一次投递，阅读顺序清晰。', layout:'clean', color:'#23483d', size:14, leading:1.55},
+  {id:'columns', name:'信息双栏', detail:'左侧集中展示姓名与联系方式。', layout:'columns', color:'#284657', size:14, leading:1.55},
+  {id:'portfolio', name:'作品优先', detail:'优先展示作品链接和项目经历。', layout:'portfolio', color:'#574838', size:14, leading:1.6}
+];
+export const emptyProfile = () => Object.fromEntries(Object.keys(fields).map(key => [key,'']));
+export const experience = (type='course') => ({id:uid(), type, title:'', raw:'', role:'', tools:'', outcome:'', updated:now()});
+export function draft(name='未命名简历', profile=emptyProfile(), entries=[]) {
+  return {id:uid(), name, profile:copy(profile), entries:copy(entries), template:'clean',
+    style:{...templates[0]}, order:['education','entries','internship','summary'], hidden:[],
+    internship:'', summary:'', shapes:[], history:[], updated:now()};
+}
+export const initial = () => ({schema:1, drafts:[], library:[], custom:[], wizard:null});
+export function readStorage(storage) {
+  try {
+    const raw = storage.getItem('resume-workshop-v1');
+    if (!raw) return {data:initial()};
+    const data = JSON.parse(raw);
+    if (data.schema !== 1 || !['drafts','library','custom'].every(key => Array.isArray(data[key]))) throw Error();
+    return {data};
+  } catch {
+    return {data:initial(), error:'保存的数据无法读取。本次修改不会覆盖已有数据。'};
+  }
+}
+const prompts={
+  course:['小组里哪部分作业由你完成？','你用什么方法或工具完成作业？','最后交了什么？例如报告、原型或演示。'],
+  club:['筹备或现场执行时，你具体做了什么？','你如何协调人员、宣传或收集反馈？','活动留下了哪些材料，收到了什么反馈？'],
+  contest:['比赛中你负责哪一环？','你用了什么方法分析问题或制作作品？','提交了什么作品？有确认的结果也可以写。'],
+  personal:['哪些功能或内容是你自己完成的？','你用了什么工具，解决了哪个问题？','做出了什么可展示的成果？']
+};
+export function questions(entry,includeAnswered=false) {
+  const [role,tools,outcome]=prompts[entry.type] || prompts.course;
+  return Object.entries({role,tools,outcome})
+    .filter(([key]) => {
+      if(entry[key].trim())return includeAnswered;
+      if(key==='role')return !/(?:我(?:主要|独立)?|^)(负责|完成|设计|编写|组织|制作|整理|开发)/.test(entry.raw);
+      if(key==='tools')return !/使用|用过|用[A-Za-z]+|通过.{1,10}(访谈|问卷|测试)/.test(entry.raw);
+      return !/(?:交付|提交|产出|完成了).{1,20}(?:报告|原型|作品|视频|文档|网页|记录)/.test(entry.raw);
+    });
+}
+export function organize(entry) {
+  const finish = value => value.trim().replace(/[。！？.!?；;]+$/u,'');
+  const raw = finish(entry.raw);
+  const additions = Object.entries({role:'个人分工',tools:'方法与工具',outcome:'实际产出'})
+    .filter(([key]) => finish(entry[key]) && !raw.includes(finish(entry[key])))
+    .map(([key,label]) => label + '：' + finish(entry[key]));
+  if (!raw && !additions.length) return '';
+  return [raw,...additions].filter(Boolean).join('。') + '。';
+}
+export function resumeEntry(item, text=organize(item)) {
+  return {id:uid(), source:item.id, title:item.title.trim() || types[item.type], text, raw:item.raw, confirmed:true};
+}
+export function snapshot(resume, note='') {
+  const {history, ...draftContent} = resume;
+  const content=copy(draftContent);
+  return {id:uid(), at:now(), note, content};
+}
+export function changedSections(current,previous){
+  const groups={
+    '简历名称':['name'],'基本资料':['profile'],'校园经历':['entries'],'实习经历':['internship'],
+    '个人简介':['summary'],'模块设置':['order','hidden'],'模板与版式':['style'],'图形':['shapes']
+  };
+  return Object.keys(groups).filter(label=>groups[label].some(key=>
+    JSON.stringify(current[key])!==JSON.stringify(previous[key])));
+}
+export function restore(resume, version) {
+  return {...copy(version.content), archived:resume.archived, id:resume.id, history:[snapshot(resume,'恢复前的当前稿'),...resume.history], updated:now()};
+}
+export function duplicate(resume, name) {
+  const {history,...content}=resume;
+  return {...copy(content), id:uid(), name, archived:false, history:[], updated:now()};
+}
+export function importTemplate(input) {
+  if (!input || input.schema !== 1 || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 50 ||
+      !templates.some(item => item.layout === input.layout) || !/^#[\da-f]{6}$/i.test(input.color) ||
+      !Number.isFinite(input.size) || input.size < 10 || input.size > 22 ||
+      !Number.isFinite(input.leading) || input.leading < 1.15 || input.leading > 2.2) {
+    throw Error('模板格式有误。请下载模板示例并检查名称、版式、颜色、字号和行距。');
+  }
+  const {name,layout,color,size,leading} = input;
+  return {id:uid(),name:name.trim(),layout,color,size,leading,detail:'自定义模板'};
+}
+export const sections = {education:'教育背景', entries:'校园经历', internship:'实习经历', summary:'个人简介'};
+export const dateLabel = date => new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short'}).format(new Date(date));

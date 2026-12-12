@@ -1,0 +1,1024 @@
+import * as model from './model.js';
+import * as view from './views.js';
+import {icon,esc,button,input,downloadBlob} from './ui.js';
+import {paginate,showPages,imageData} from './preview.js';
+
+const root=document.querySelector('#app');
+const dialog=document.querySelector('#dialog');
+const notice=document.querySelector('#notice');
+const storageKey='resume-workshop-v1';
+const loaded=model.readStorage({getItem:key=>window.localStorage.getItem(key)});
+let revision=loaded.data.revision;
+let saveError=loaded.error;
+const data=loaded.data;
+const storageBlocked=Boolean(loaded.error);
+const undo=new Map();
+const redo=new Map();
+const filter={query:'',archived:false,sort:'recent'};
+const libraryFilter={type:'',query:''};
+let previewPosition=0;
+let compactPane='edit';
+let lastEdit='';
+let page='home', activeId='', panel='profile', zoom=1, downloadZoom=1;
+let libraryDraft, pendingTemplate, reference, referenceURL, downloadState, dragging;
+let noticeTimer, frame, modalFocus;
+let exporting=false;
+const current=()=>data.drafts.find(r=>r.id===activeId);
+const allTemplates=()=>[...model.templates,...data.custom];
+const w=()=>data.wizard;
+
+function notify(message, error=false) {
+  clearTimeout(noticeTimer);
+  if (dialog.open && error) {
+    dialog.querySelector('.dialog-feedback')?.remove();
+    const feedback=document.createElement('p');
+    feedback.className='dialog-feedback warning';
+    feedback.setAttribute('role','alert');
+    feedback.textContent=message;
+    dialog.querySelector('.dialog-head').after(feedback);
+    return;
+  }
+  notice.hidden=false;
+  notice.className=error?'notice-error':'';
+  notice.textContent=message;
+  noticeTimer=setTimeout(()=>notice.hidden=true,error?7000:3500);
+}
+function showSaveError(message){
+  saveError=message;
+  let banner=document.querySelector('#storage-error');
+  if(!message){banner?.remove();return;}
+  if(!banner){
+    banner=document.createElement('div');
+    banner.id='storage-error';
+    banner.className='warning';
+    banner.setAttribute('role','alert');
+    document.body.prepend(banner);
+  }
+  banner.innerHTML=esc(message)+button('下载当前资料备份','backup',{kind:'outline'});
+  if(dialog.open)notify(message,true);
+}
+function stale(raw){
+  if(!raw)return Boolean(revision);
+  return JSON.parse(raw).revision!==revision;
+}
+const conflict='另一窗口已更新资料，保存已暂停。请先备份本页修改，再刷新读取最新资料。';
+function save() {
+  if(storageBlocked)return;
+  try {
+    if(stale(localStorage.getItem(storageKey))){showSaveError(conflict);return;}
+    const next=model.uid();
+    localStorage.setItem(storageKey,JSON.stringify({...data,revision:next}));
+    revision=next;
+    data.revision=next;
+    if(saveError)showSaveError('');
+  } catch {showSaveError('存储空间不足或不可用，当前修改只保留在此窗口。');}
+}
+window.addEventListener('storage',event=>{
+  if(event.key===storageKey || event.key===null){
+    try {if(stale(localStorage.getItem(storageKey)))showSaveError(conflict);}
+    catch {showSaveError('无法读取最新资料，保存已暂停。');}
+  }
+});
+window.addEventListener('beforeunload',event=>{
+  if(saveError){event.preventDefault();event.returnValue=true;}
+});
+function navigate(to) {
+  if (location.hash==='#'+to) route();
+  else location.hash=to;
+}
+function route() {
+  notice.hidden=true;
+  closeDialog();
+  const oldPage=page;
+  const oldTab=root.querySelector('.sidebar [aria-current]');
+  const oldLeft=oldTab?.getBoundingClientRect().left;
+  const fromNavigation=document.activeElement.closest('.sidebar nav a');
+  const [next,id]=location.hash.slice(1).split('/');
+  const previous=activeId;
+  page=Object.hasOwn(view.tabs,next)?next:'home';
+  if (next==='wizard' && w()) page='wizard';
+  if (next==='editor' && data.drafts.some(r=>r.id===id)) {
+    page='editor'; activeId=id;
+    if (previous!==id) {previewPosition=0;panel='profile'; zoom=1;compactPane='edit';}
+  }
+  window.scrollTo(0,0);
+  render();
+  const main=root.querySelector('main');
+  const tab=root.querySelector('.sidebar [aria-current]');
+  if(!oldTab){
+    root.querySelector('.app-shell').classList.add('first-visit');
+    return;
+  }
+  if(fromNavigation)tab.focus({preventScroll:true});
+  else {
+    main.tabIndex=-1;
+    main.focus({preventScroll:true});
+  }
+  const delta=oldLeft-tab.getBoundingClientRect().left;
+  if(oldTab.hash!==tab.hash){
+    tab.style.setProperty('--tab-distance',delta+'px');
+    tab.classList.add('tab-arrival');
+  }
+  if(oldPage!==page || previous!==activeId){
+    main.style.setProperty('--entry-x',delta?(-Math.sign(delta)*14)+'px':'0px');
+    main.style.setProperty('--entry-y',delta?'0px':'10px');
+    main.classList.add('page-arrival');
+  }
+}
+function reveal(element){
+  if(!element || matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  element.getAnimations().filter(animation=>animation.id==='reveal').forEach(animation=>animation.cancel());
+  element.animate([{opacity:.55,translate:'0 6px'},{opacity:1,translate:'0 0'}],
+    {id:'reveal',duration:210,easing:'cubic-bezier(.2,.75,.25,1)'});
+}
+function render(openShape='') {
+  sheetObserver.disconnect();
+  lastEdit='';
+  const previousScroll=root.querySelector('.editing')?.scrollTop || 0;
+  const previousPanel=root.querySelector('.module-nav [aria-current=true]')?.dataset.id;
+  const oldPreview=root.querySelector('#editor-preview');
+  if(oldPreview?.clientWidth && oldPreview.dataset.owner===activeId)previewPosition=oldPreview.scrollTop;
+  const expanded=[...root.querySelectorAll('.shape-detail[open]')].map(el=>el.id);
+  const pages={
+    home:()=>view.home(data,allTemplates(),filter),
+    library:()=>view.libraryView(data.library,data.drafts,libraryFilter),
+    templates:()=>view.templateCenter(allTemplates()),
+    wizard:()=>view.wizardView(w(),data.library.length>0),
+    editor:()=>view.editorView(current(),panel,undo.get(activeId)?.length,allTemplates(),redo.get(activeId)?.length)
+  };
+  root.innerHTML=view.shell(page,pages[page]());
+  if(page==='templates'){
+    const templates=allTemplates();
+    root.querySelectorAll('.template-sheet').forEach((sheet,index)=>{
+      const resume=sampleResume();
+      applyTemplate(resume,templates[index]);
+      sheet.append(paginate(resume).pages.firstElementChild);
+      sheetObserver.observe(sheet);
+    });
+  }
+  if(page==='wizard')updateReviewCount();
+  const recent=root.querySelector('.recent-paper');
+  if(recent){
+    const resume=data.drafts.find(item=>item.id===recent.dataset.id);
+    const sheet=recent.querySelector('.recent-sheet');
+    const first=paginate(resume).pages.firstElementChild;
+    sheet.append(first);
+    if(!first.querySelector('.resume-header,.resume-block,.resume-shape'))sheet.classList.add('sheet-blank');
+  }
+  if (page==='editor') {
+    setCompactPane(compactPane);
+    root.querySelector('#editor-preview').dataset.owner=activeId;
+    if(previousPanel===panel)root.querySelector('.editing').scrollTop=previousScroll;
+    const nav=root.querySelector('.module-nav');
+    const selected=nav.querySelector('[aria-current=true]');
+    nav.scrollLeft=selected.offsetLeft-nav.offsetLeft-16;
+    [...expanded,'shape-'+openShape].forEach(id=>{const el=document.getElementById(id);if(el)el.open=true;});
+    refreshPreview();
+  }
+}
+function markSelection(){
+  const selected=document.activeElement.closest('.editing [data-entry]')?.dataset.entry;
+  for(const block of root.querySelectorAll('#editor-preview [data-entry]')){
+    block.classList.toggle('selected-entry',block.dataset.entry===selected);
+  }
+}
+function setCompactPane(pane){
+  const changed=compactPane!==pane;
+  compactPane=pane;
+  root.querySelector('.workspace-editor').dataset.pane=pane;
+  root.querySelectorAll('.compact-jump button').forEach(button=>{
+    button.setAttribute('aria-pressed',String(button.dataset.action==='jump-'+pane));
+  });
+  if(pane==='preview')refreshPreview();
+  if(changed)reveal(root.querySelector(pane==='preview'?'.preview-panel':'.editing'));
+}
+function refreshPreview(keepPage=false) {
+  cancelAnimationFrame(frame);
+  frame=requestAnimationFrame(()=>{
+    const container=document.querySelector('#editor-preview');
+    if (!container || page!=='editor' || !container.clientWidth) return;
+    const result=paginate(current());
+    const top=container.childElementCount?container.scrollTop:previewPosition;
+    if(keepPage && container.childElementCount){
+      redrawAtReadingPosition(container,result,zoom);
+    }else{
+      showPages(container,result,zoom);
+      container.scrollTop=top;
+    }
+    markSelection();
+    if(!container.querySelector('.resume-header,.resume-block,.resume-shape')){
+      container.querySelector('.paper-frame')?.insertAdjacentHTML('afterbegin',`
+        <div class="empty-preview">
+          ${icon('logo',32)}<strong>从一条信息开始</strong>
+          <p>填写后，这里会显示简历的实际排版。</p>
+          <div class="actions wrap">${button('填写姓名','fix',{id:'name',kind:'outline'})}
+          ${button('添加校园经历','first-entry',{symbol:'plus',kind:'primary'})}</div>
+        </div>`);
+    }
+    document.querySelector('#zoom-label').textContent=Math.round(zoom*100)+'%';
+    const count=root.querySelector('#page-count');
+    if(result.count===1)count.textContent='1 页';
+    else {
+      const options=Array.from({length:result.count},(_,i)=>`<option value="${i}">第 ${i+1} 页</option>`).join('');
+      count.innerHTML=`<select id="preview-jump" aria-label="跳至预览页">${options}</select> / ${result.count}`;
+      updatePageNumber(container);
+    }
+    document.querySelector('#preview-warnings').innerHTML=result.warnings.length?`<p class="warning">${result.warnings.map(esc).join(' ')}</p>`:'';
+  });
+}
+function updatePageNumber(container){
+  const select=root.querySelector('#preview-jump');
+  if(!select)return;
+  const top=container.getBoundingClientRect().top+container.clientHeight*.4;
+  const pages=[...container.children];
+  const index=pages.findIndex(page=>page.getBoundingClientRect().bottom>top);
+  select.value=String(index<0?pages.length-1:index);
+}
+root.addEventListener('scroll',event=>{
+  if(event.target.id==='editor-preview')updatePageNumber(event.target);
+},true);
+root.addEventListener('change',event=>{
+  if(event.target.id==='compact-module'){
+    actions.panel(event.target.value);
+    root.querySelector('#compact-module').focus({preventScroll:true});
+    return;
+  }
+  if(event.target.id!=='preview-jump')return;
+  const container=root.querySelector('#editor-preview');
+  const target=container.children[Number(event.target.value)];
+  if(target)container.scrollTop+=target.getBoundingClientRect().top-container.getBoundingClientRect().top-12;
+});
+function openDialog(title,content,wide=false) {
+  notice.hidden=true;
+  const replacing=dialog.open;
+  if (!dialog.open) modalFocus=document.activeElement;
+  dialog.className=wide?'wide':'';
+  dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button type="button" class="icon-button" aria-label="关闭" data-action="close">${icon('close')}</button></div><div class="dialog-content">${content}</div>`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop=0;
+  if(replacing)reveal(dialog.querySelector('.dialog-content'));
+  const field=dialog.querySelector('input:not([type=file]),textarea');
+  (field || dialog.querySelector('.icon-button')).focus({preventScroll:true});
+}
+function closeDialog() {if (dialog.open) dialog.close();}
+dialog.addEventListener('close',()=>{if (!dialog.open && modalFocus?.isConnected) modalFocus.focus();});
+function openResume(resume) {closeDialog(); navigate('editor/'+resume.id);}
+function addResume(resume) {data.drafts.unshift(resume);save();openResume(resume);}
+function applyTemplate(resume, template) {resume.template=template.id; resume.style={...template};}
+function recordEdit(r) {
+  redo.delete(r.id);
+  const redoButton=root.querySelector('[data-action=redo]');
+  if(redoButton)redoButton.disabled=true;
+  const items=undo.get(r.id) || [];
+  items.push(model.snapshot(r).content);
+  undo.set(r.id,items.slice(-35));
+  const control=root.querySelector('[data-action=undo]');
+  if(control)control.disabled=false;
+}
+function commitEdit(r) {r.updated=model.now();save();refreshPreview();}
+function edit(change, openShape='') {
+  const r=current();
+  recordEdit(r); change(r); commitEdit(r); render(openShape);
+}
+function reorder(collection,index,direction) {
+  const next=index+direction;
+  if (index<0 || next<0 || next>=collection.length) return;
+  [collection[index],collection[next]]=[collection[next],collection[index]];
+}
+function moveEditorRow(kind,id,direction){
+  const selector='[data-action="'+kind+'-up"]';
+  const positions=new Map([...root.querySelectorAll(selector)].map(control=>
+    [control.dataset.id,control.closest('.module-row,.editor-group').getBoundingClientRect().top]));
+  edit(resume=>{
+    if(kind==='entry')reorder(resume.entries,resume.entries.findIndex(entry=>entry.id===id),direction);
+    else reorder(resume.order,resume.order.indexOf(id),direction);
+  });
+  for(const control of root.querySelectorAll(selector)){
+    const row=control.closest('.module-row,.editor-group');
+    const offset=positions.get(control.dataset.id)-row.getBoundingClientRect().top;
+    if(offset && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+      row.animate([{transform:'translateY('+offset+'px)'},{transform:'translateY(0)'}],
+        {duration:230,easing:'cubic-bezier(.2,.8,.2,1)'});
+    }
+    if(control.dataset.id===id){
+      const preferred=row.querySelector('[data-action="'+kind+(direction>0?'-down':'-up')+'"]:not(:disabled)');
+      (preferred || row.querySelector('button:not(:disabled)'))?.focus({preventScroll:true});
+    }
+  }
+}
+function wizardStep(next) {
+  notice.hidden=true;
+  const previous=w().step;
+  const forward=next>previous;
+  w().step=next; save(); render(); window.scrollTo(0,0);
+  const wizard=root.querySelector('.wizard');
+  wizard.style.setProperty('--step-travel',(previous-next)*100+'%');
+  wizard.classList.add(forward?'step-forward':'step-back');
+  const heading=root.querySelector('.wizard h1');
+  heading.tabIndex=-1;
+  heading.focus({preventScroll:true});
+}
+function updateReviewCount(){
+  const output=root.querySelector('.review-count');
+  if(!output)return;
+  const reviews=Object.values(w().review);
+  const pending=reviews.filter(item=>item.choice==='pending').length;
+  const accepted=reviews.filter(item=>item.choice==='accept').length;
+  output.textContent=pending?'还有 '+pending+' 段待核对':'已核对 '+reviews.length+' 段，将采用 '+accepted+' 段';
+  const next=root.querySelector('[data-action=wizard-next] span');
+  next.textContent=!pending && !accepted?'仅用基本资料生成':'生成初稿';
+}
+function prepareReview() {
+  try {
+    const existing=w().review;
+    w().review=Object.fromEntries(w().entries.filter(e=>e.raw.trim()).map(e=>{
+      const baseline=model.organize(e);
+      const previous=existing[e.id];
+      if(previous?.baseline===baseline)return [e.id,previous];
+      const review={baseline,text:baseline,choice:'pending'};
+      if(previous && (previous.text!==previous.baseline || previous.alternative!==undefined)){
+        review.text=previous.showingLatest?previous.alternative:previous.text;
+        review.alternative=baseline;
+        review.showingLatest=false;
+      }
+      return [e.id,review];
+    }));
+    wizardStep(3);
+  } catch {notify('整理失败。原始经历已保留，可以重试或转为手动编辑。',true);}
+}
+function finishWizard(manual=false) {
+  const entries=w().entries.filter(e=>e.raw.trim());
+  const unresolved=!manual && entries.find(e=>{
+    const review=w().review[e.id];
+    return !review || review.choice==='pending' || (review.choice==='accept' && !review.text.trim());
+  });
+  if (unresolved) {
+    notify('请为每段经历选择处理方式，并为采用的经历保留文字。',true);
+    const key=w().review[unresolved.id]?.choice==='accept'?'review':'decision';
+    const field=root.querySelector('[data-bind="'+key+':'+unresolved.id+'"]');
+    if(field){field.setAttribute('aria-invalid','true');field.focus();}
+    return;
+  }
+  const processed=[];
+  if(!manual && entries.every(e=>w().review[e.id].choice==='skip') && !Object.values(w().profile).some(value=>value.trim())){
+    notify('当前简历还没有内容。请采用一段经历，或返回填写基本资料。',true);
+    root.querySelector('.review-choices input')?.focus();
+    return;
+  }
+  for(const entry of entries){
+    const review=w().step===3?w().review[entry.id]:null;
+    if(review?.choice==='skip')continue;
+    const text=review?.text.trim()?review.text:entry.raw;
+    const item=model.resumeEntry(entry,text);
+    if(review && (review.choice==='pending'||!review.text.trim()))item.confirmed=false;
+    processed.push(item);
+  }
+  for (const entry of entries) {
+    if (!data.library.some(item=>item.id===entry.id)) data.library.unshift({...entry,updated:model.now()});
+  }
+  const resume=model.draft(w().profile.target.trim()?w().profile.target.trim()+'版':'通用实习简历',w().profile,processed);
+  data.wizard=null;
+  addResume(resume);
+}
+function getFileData(file) {
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result); reader.onerror=reject; reader.readAsDataURL(file);
+  });
+}
+async function readImage(file) {
+  if (!file || !['image/png','image/jpeg','image/webp'].includes(file.type) || file.size>1_000_000) throw Error('请选择小于 1 MB 的 PNG、JPG 或 WebP 图片。');
+  const src=await getFileData(file);
+  if (!imageData(src)) throw Error('图片格式无法识别。');
+  const img=new Image();
+  img.src=src;
+  try {await img.decode();} catch {throw Error('图片已损坏，请重新选择。');}
+  if (img.naturalWidth*img.naturalHeight>20_000_000) throw Error('图片像素过高，请缩小后重试。');
+  return src;
+}
+function files(label,id,accept) {return `<label class="field"><span>${label}</span><input id="${id}" type="file" accept="${accept}"></label>`;}
+function showImport() {
+  pendingTemplate=null; reference=null;
+  if(referenceURL){URL.revokeObjectURL(referenceURL);referenceURL=null;}
+  openDialog('上传模板或参考',`<p>可编辑模板使用 .json。PNG、JPG、WebP 或 PDF 可作为排版参考。参考文件中没有可导入的编辑模块。</p>
+    ${files('选择模板或参考文件','template-file','.json,.pdf,.png,.jpg,.jpeg,.webp')}
+    ${button('下载模板文件示例','example-template',{kind:'outline',symbol:'download'})}`);
+}
+function updateReference() {
+  if (!reference) return;
+  openDialog('排版参考',`<p>${esc(reference.name)}</p>${reference.type==='application/pdf'?
+    `<iframe class="reference-pdf" title="PDF 排版参考" src="${referenceURL}"></iframe><a class="text-link" href="${referenceURL}" target="_blank" rel="noopener">在新标签页打开参考</a>`:
+    `<img class="reference-image" alt="上传的版式参考" src="${referenceURL}">`}`,true);
+}
+const sheetObserver=new ResizeObserver(entries=>{
+  for(const entry of entries){
+    entry.target.style.setProperty('--sheet-scale',String(entry.contentRect.width/794));
+  }
+});
+function sampleResume(){
+  const sample=model.draft('示例',{...model.emptyProfile(),name:'林知夏',school:'示例大学',major:'数字媒体设计',grade:'本科',target:'产品设计实习生',contact:'contact@example.com',links:'portfolio.example.com'},[
+    {title:'校园二手交易小程序',text:'整理访谈记录，梳理闲置物品发布流程。设计商品详情页与交易页面，完成交互原型。'},
+    {title:'校设计协会 · 视觉设计组',text:'参与招新活动的视觉设计，整理报名流程，为社团制作招新海报、报名指南和现场指引。'},
+    {title:'课程项目 · 图书馆座位预约',text:'观察同学查找空位和签到的过程，绘制用户流程图。根据试用反馈调整楼层筛选与取消预约的入口。'}
+  ]);
+  sample.summary='关注校园公共服务与日常使用体验，习惯通过访谈和原型测试发现问题。希望在产品设计岗位参与从需求梳理到交互验证的过程。';
+  return sample;
+}
+function showTemplate(template, imported=false) {
+  pendingTemplate=template;
+  const active=current();
+  const sample=active?model.snapshot(active).content:sampleResume();
+  applyTemplate(sample,template);
+  openDialog(esc(template.name),`<p>${active?'正在预览「'+esc(active.name || '未命名简历')+'」的排版效果。':'示例内容仅供预览。'}</p><div id="template-preview" class="preview-scroll dialog-preview"></div><div class="dialog-actions">${imported?button('添加到模板中心','confirm-import',{kind:'primary'}):''}
+    ${!imported && current()?button('应用到当前稿','apply-template',{kind:'outline'}):''}${button('用此模板新建','new-template',{kind:imported?'outline':'primary'})}</div>`,true);
+  const layout=paginate(sample);
+  const preview=dialog.querySelector('#template-preview');
+  if(layout.warnings.length)preview.insertAdjacentHTML('beforebegin','<p class="warning">'+esc(layout.warnings.join(' '))+'</p>');
+  showPages(preview,layout,0.8);
+}
+function showHistory() {
+  const r=current();
+  openDialog('版本记录',`<p>保存当前稿的内容、版式与图形。恢复旧稿时会自动保存恢复前的稿件。</p>
+    ${input('修改备注（可选）','history-note','',{placeholder:'例如 根据老师建议补充个人分工',max:300})}
+    ${button('保存当前版本','save-version',{kind:'primary',symbol:'plus'})}
+    <div class="history-list"><h3>历史版本（${r.history.length}）</h3>
+    ${r.history.length?r.history.map(v=>`<div class="record"><div class="grow"><time datetime="${esc(v.at)}">${model.dateLabel(v.at)}</time>
+      <strong>${esc(v.note || v.content.name || '未命名简历')}</strong>
+      <small>${esc(v.content.profile.target || '通用实习')} · ${esc(v.content.style.name)} · ${v.content.entries.length} 段校园经历</small></div>
+      ${button('查看','view-version',{id:v.id,kind:'outline'})}</div>`).join(''):'<p class="muted">保存后，可在这里对照旧稿和恢复内容。</p>'}</div>`);
+}
+function showDownload(reset=true) {
+  if (reset) {
+    downloadZoom=1;
+    const resume=model.copy(current());
+    const layout=paginate(resume);
+    const name=(resume.name.trim()||'未命名简历').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[ .]+$/,'') || '简历';
+    const blocking=[
+      ...(!resume.profile.name.trim()?['请填写姓名。']:[]),
+      ...(!resume.profile.contact.trim()?['请填写联系方式。']:[]),
+      ...(resume.entries.some(e=>!e.confirmed)?['请先核对未确认的经历。']:[]),
+      ...layout.warnings.filter(msg=>!msg.includes('可能遮挡正文'))
+    ];
+    downloadState={layout,name:name+'.pdf',blocking};
+  }
+  const {layout,name,blocking}=downloadState;
+  const issues=[];
+  const {profile,entries}=current();
+  if(!profile.name.trim())issues.push(['name','填写姓名']);
+  if(!profile.contact.trim())issues.push(['contact','填写联系方式']);
+  if(entries.some(e=>!e.confirmed))issues.push(['entries','核对经历']);
+  if(layout.warnings.some(msg=>msg.includes('图形')))issues.push(['shapes','调整图形']);
+  const warnings=[...blocking,...layout.warnings.filter(msg=>msg.includes('可能遮挡正文'))];
+  openDialog('预览与下载',`<div class="section-head"><div><strong>${esc(name)}</strong><p>${layout.count} 页</p></div><div class="actions">${button('缩小','download-zoom-out',{kind:'text'})}<output id="download-scale">${Math.round(downloadZoom*100)}%</output>${button('放大','download-zoom-in',{kind:'text'})}</div></div>
+    ${warnings.length?`<ul class="warning">${warnings.map(msg=>`<li>${esc(msg)}</li>`).join('')}</ul>`:''}
+    <div class="actions wrap">${issues.map(([id,label])=>button(label,'fix',{id,kind:'outline'})).join('')}</div>
+    <div id="download-preview" class="preview-scroll dialog-preview"></div>
+    <div class="dialog-actions">${button('返回编辑','close',{kind:'outline'})}${button('打印或另存 PDF','print',{kind:'outline',disabled:Boolean(blocking.length)})}${button('下载 PDF','export',{kind:'primary',symbol:'download'})}</div>`,true);
+  updateExportControl();
+  showPages(dialog.querySelector('#download-preview'),layout,downloadZoom*0.85);
+}
+function redrawAtReadingPosition(viewport,layout,scale){
+  const top=viewport.getBoundingClientRect().top;
+  const pages=[...viewport.children];
+  const index=pages.findIndex(el=>el.getBoundingClientRect().bottom>top);
+  if(index<0 || index>=layout.count){
+    showPages(viewport,layout,scale);
+    return;
+  }
+  const rect=pages[index].getBoundingClientRect();
+  const offset=(top-rect.top)/rect.height;
+  const horizontal=viewport.scrollLeft/Math.max(1,viewport.scrollWidth-viewport.clientWidth);
+  showPages(viewport,layout,scale);
+  const next=viewport.children[index].getBoundingClientRect();
+  viewport.scrollTop+=next.top-top+offset*next.height;
+  viewport.scrollLeft=horizontal*(viewport.scrollWidth-viewport.clientWidth);
+}
+function scaleDownload(delta){
+  downloadZoom=Math.max(.55,Math.min(2,downloadZoom+delta));
+  redrawAtReadingPosition(dialog.querySelector('#download-preview'),downloadState.layout,downloadZoom*.85);
+  dialog.querySelector('#download-scale').value=Math.round(downloadZoom*100)+'%';
+}
+function updateExportControl(){
+  const control=dialog.querySelector('[data-action=export]');
+  if(!control)return;
+  control.disabled=exporting || Boolean(downloadState.blocking.length);
+  control.setAttribute('aria-busy',String(exporting));
+  control.querySelector('span').textContent=exporting?'正在生成 PDF':'下载 PDF';
+}
+async function exportPdf() {
+  const state=downloadState;
+  if (exporting || state.blocking.length) return;
+  exporting=true;
+  updateExportControl();
+  dialog.querySelector('.dialog-feedback')?.remove();
+  let failed=false;
+  try {
+    const response=await fetch('/pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pages:state.layout.pages.outerHTML})});
+    if (!response.ok) throw Error();
+    downloadBlob(await response.blob(),state.name);
+    if(dialog.open && dialog.querySelector('#download-preview') && state===downloadState){
+      const feedback=document.createElement('p');
+      feedback.className='dialog-feedback export-result';
+      feedback.setAttribute('role','status');
+      feedback.textContent='已生成 '+state.name;
+      dialog.querySelector('.dialog-actions').before(feedback);
+    }else if(!dialog.open)notify('PDF 已生成。');
+  } catch {failed=true;}
+  finally {
+    exporting=false;
+    updateExportControl();
+    if(failed)notify('PDF 下载失败。可重试，或选择“打印或另存 PDF”。',true);
+  }
+}
+function printPdf() {
+  const pages=downloadState.layout.pages.cloneNode(true);
+  const title=document.title;
+  pages.classList.add('browser-print');
+  document.body.append(pages);
+  document.title=downloadState.name.replace(/\.pdf$/,'');
+  window.addEventListener('afterprint',()=>{pages.remove();document.title=title;},{once:true});
+  window.print();
+}
+function showLibraryForm(item) {
+  libraryDraft=model.copy(item);
+  const linked=data.drafts.filter(r=>r.entries.some(e=>e.source===item.id));
+  openDialog(item.raw?'编辑经历资料':'添加经历',`${view.experienceFields(libraryDraft,'l:',true)}${linked.length?`<p>已用于 ${esc(linked.map(r=>r.name).join('、'))}。可选择要更新的稿件。</p>
+    ${linked.map(r=>`<label class="module-row"><span>${esc(r.name)}</span><input type="checkbox" value="${r.id}" name="update-resume"></label>`).join('')}`:''}
+    <div class="dialog-actions">${button('保存资料','library-save',{kind:'primary'})}</div>`);
+}
+function newShape(type, src) {
+  const s={id:model.uid(),type,page:1,x:54,y:990,w:type==='line'?220:150,h:type==='line'?2:60,text:'',src};
+  edit(r=>r.shapes.push(s),s.id);
+}
+
+function changeHistory(source,destination){
+  const trigger=document.activeElement.dataset.action;
+  const r=current();
+  const next=source.get(r.id)?.pop();
+  if(!next)return;
+  const stack=destination.get(r.id) || [];
+  stack.push(model.snapshot(r).content);
+  destination.set(r.id,stack);
+  const {archived}=r;
+  Object.assign(r,next,{archived});
+  commitEdit(r);
+  render();
+  if(trigger==='undo'||trigger==='redo'){
+    const opposite=trigger==='undo'?'redo':'undo';
+    const target=root.querySelector('[data-action="'+trigger+'"]:enabled') ||
+      root.querySelector('[data-action="'+opposite+'"]');
+    target.focus({preventScroll:true});
+  }
+}
+
+function archiveDraft(id,archived){
+  const r=data.drafts.find(draft=>draft.id===id);
+  r.archived=archived;
+  if(archived && activeId===id)activeId='';
+  save();
+  render();
+  if(!saveError)notify(archived?'已移至归档，可在“已归档”中恢复。':'已恢复到全部简历。');
+}
+
+function focusPanel(key,selector){
+  compactPane='edit';
+  panel=key;
+  render();
+  const field=root.querySelector(selector) || root.querySelector('.editing input,.editing textarea,.editing button');
+  field?.focus({preventScroll:true});
+  field?.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+}
+
+function startWizard(type){
+  data.wizard ||= {
+    step:type?1:0,profile:model.emptyProfile(),
+    entries:[model.experience(type)],review:{},prompts:{}
+  };
+  save();
+  navigate('wizard');
+}
+const actions={
+  'sample-source'(){
+    const stage=root.querySelector('.sample-stage');
+    if(stage.dataset.action==='sample-layout')return;
+    stage.dataset.action='sample-layout';
+    stage.setAttribute('aria-label','查看整理后的简历示例');
+    stage.innerHTML=`<div class="source-note sample-arrival"><strong>林知夏的课程作业</strong>
+      <blockquote>我们做了个校园二手交易小程序。我整理了访谈记录，梳理了怎么发布闲置物品，还画了商品详情页和交易页面，做成了交互原型。</blockquote>
+      <span>查看整理结果 →</span></div>`;
+    root.querySelector('[data-action=sample-source]').setAttribute('aria-pressed','true');
+    root.querySelectorAll('.sample-controls [data-action=sample-layout]').forEach(control=>control.setAttribute('aria-pressed','false'));
+  },
+  'sample-layout'(id){
+    const stage=root.querySelector('.sample-stage');
+    const template=model.templates.find(item=>item.id===id);
+    if(!template || stage.querySelector('.sample-'+template.layout))return;
+    stage.innerHTML=view.sample(template.layout);
+    stage.style.setProperty('--sample-color',template.color);
+    stage.dataset.id=id;
+    stage.dataset.action='template-preview';
+    stage.setAttribute('aria-label','放大'+template.name+'模板预览');
+    stage.firstElementChild.classList.add('sample-arrival');
+    root.querySelector('[data-action=sample-source]').setAttribute('aria-pressed','false');
+    root.querySelectorAll('.sample-controls [data-action="sample-layout"]').forEach(control=>{
+      control.setAttribute('aria-pressed',String(control.dataset.id===id));
+    });
+  },
+  backup(){
+    downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'简历工坊资料备份.json');
+  },
+  'jump-preview'(){setCompactPane('preview');},
+  'jump-edit'(){setCompactPane('edit');},
+  archive(id){archiveDraft(id,true);},
+  unarchive(id){archiveDraft(id,false);},
+  filter(id){
+    if(filter.archived===(id==='1'))return;
+    filter.archived=id==='1';
+    root.querySelectorAll('[data-action=filter]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.dataset.id===id));
+    });
+    const list=root.querySelector('#draft-list');
+    list.innerHTML=view.draftRows(data.drafts,filter.query,filter.archived,filter.sort);
+    reveal(list);
+  },
+  'library-type'(id){
+    if(libraryFilter.type===id)return;
+    libraryFilter.type=id || '';
+    root.querySelectorAll('[data-action=library-type]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.dataset.id===libraryFilter.type));
+    });
+    root.querySelector('#library-list').innerHTML=view.libraryRows(data.library,data.drafts,libraryFilter);
+    reveal(root.querySelector('#library-list'));
+  },
+  fit(){zoom=1;refreshPreview(true);},
+  'first-entry'(){
+    const resume=current();
+    compactPane='edit';
+    panel='entries';
+    if(resume.hidden.includes('entries'))actions.reveal();
+    if(!resume.entries.length)actions['entry-add']();
+    else focusPanel('entries','.editing input');
+  },
+  reveal(){edit(r=>r.hidden=r.hidden.filter(key=>key!==panel));},
+  fix(id){
+    closeDialog();
+    if(id==='entries')focusPanel(id,'[data-action="entry-confirm"]');
+    else if(id==='shapes')focusPanel(id,'.shape-detail summary');
+    else focusPanel('profile','[data-bind="ep:'+id+'"]');
+  },
+  start(){startWizard();},
+  'start-type'(id){startWizard(id);},
+  blank(){addResume(model.draft());},
+  open(id){openResume(data.drafts.find(r=>r.id===id));},
+  copy(id){
+    const r=data.drafts.find(item=>item.id===id);
+    openDialog('复制简历',`${input('副本名称','copy-name',r.name+'（副本）')}${button('创建副本','copy-confirm',{id,kind:'primary'})}`);
+  },
+  'copy-confirm'(id){
+    const r=data.drafts.find(item=>item.id===id);
+    addResume(model.duplicate(r,dialog.querySelector('[data-bind=copy-name]').value.trim() || r.name+'（副本）'));
+  },
+  close:closeDialog,
+  'wizard-add'(){
+    w().entries.push(model.experience());
+    save();
+    render();
+    const row=root.querySelector('.wizard-fields .editor-group:last-of-type');
+    row.querySelector('select').focus();
+    reveal(row);
+  },
+  'wizard-remove'(id){
+    const wizard=w();
+    const index=wizard.entries.findIndex(item=>item.id===id);
+    if(index<0 || wizard.entries.length===1)return;
+    wizard.removed ||= [];
+    const [entry]=wizard.entries.splice(index,1);
+    wizard.removed.push({entry,index,review:wizard.review[id]});
+    delete wizard.review[id];
+    save();
+    render();
+    const restore=root.querySelector('[data-action=wizard-restore]');
+    restore.focus();
+    reveal(restore);
+  },
+  'wizard-restore'(){
+    const wizard=w();
+    const removed=wizard.removed?.pop();
+    if(!removed)return;
+    const {entry,index,review}=removed;
+    if(wizard.entries.some(item=>item.id===entry.id))entry.id=model.uid();
+    wizard.entries.splice(index,0,entry);
+    if(review)wizard.review[entry.id]=review;
+    save();
+    render();
+    const field=root.querySelector('[data-bind="w:'+entry.id+':raw"]');
+    field.focus();
+    reveal(field.closest('section'));
+  },
+  'review-switch'(id){
+    const review=w().review[id];
+    [review.text,review.alternative]=[review.alternative,review.text];
+    review.showingLatest=!review.showingLatest;
+    review.choice='pending';
+    save();
+    const field=root.querySelector('[data-bind="review:'+id+'"]');
+    field.value=review.text;
+    const section=field.closest('section');
+    section.querySelectorAll('input[type=radio]').forEach(input=>input.checked=false);
+    updateReviewCount();
+    section.querySelector('[data-action=review-switch] span').textContent=view.reviewSwitchLabel(review);
+    reveal(field);
+  },
+  'wizard-back'(){wizardStep(w().step===3 && w().skipQuestions?1:w().step-1);},
+  'wizard-manual'(){if(w().step===2)prepareReview();else finishWizard(true);},
+  'wizard-next'(){
+    switch(w().step){
+      case 0: wizardStep(1);break;
+      case 1:
+        const incomplete=w().entries.find(e=>!e.raw.trim() && e.title.trim());
+        if(incomplete || !w().entries.some(e=>e.raw.trim())) {
+          const entry=incomplete || w().entries[0];
+          const field=root.querySelector('[data-bind="w:'+entry.id+':raw"]');
+          field.setAttribute('aria-invalid','true');
+          field.focus();
+          notify('请补充这段经历的描述，例如你具体完成了什么。',true);
+          return;
+        }
+        w().prompts=Object.fromEntries(w().entries.map(e=>[e.id,model.questions(e,true)]));
+        w().skipQuestions=w().entries.every(e=>!e.raw.trim() || !w().prompts[e.id].length);
+        if(w().skipQuestions)prepareReview();
+        else wizardStep(2);
+        break;
+      case 2: prepareReview();break;
+      case 3: finishWizard();break;
+    }
+  },
+  'library-new'(type){showLibraryForm(model.experience(type || libraryFilter.type || 'course'));},
+  'library-edit'(id){showLibraryForm(data.library.find(e=>e.id===id));},
+  'library-save'(){
+    if (!libraryDraft.raw.trim()) {notify('请填写经历描述。',true);return;}
+    const entry={...libraryDraft,updated:model.now()};
+    const index=data.library.findIndex(e=>e.id===entry.id);
+    if (index<0) data.library.unshift(entry); else data.library[index]=entry;
+    const selected=[...dialog.querySelectorAll('[name=update-resume]:checked')].map(el=>el.value);
+    data.drafts.filter(r=>selected.includes(r.id)).forEach(r=>{
+      recordEdit(r);
+      r.entries=r.entries.map(item=>item.source===entry.id?{...model.resumeEntry(entry),id:item.id,confirmed:false}:item);
+      r.updated=model.now();
+    });
+    libraryFilter.query='';
+    if(libraryFilter.type)libraryFilter.type=entry.type;
+    save(); closeDialog();render();
+  },
+  reuse(){
+    openDialog('复用经历资料',data.library.length?data.library.map(item=>`<div class="record"><div class="grow"><strong>${esc(item.title || model.types[item.type])}</strong><p class="excerpt">${esc(item.raw)}</p></div>${button('添加','reuse-confirm',{id:item.id,kind:'outline'})}</div>`).join(''):'<p>资料库还是空的。填写过的经历会在生成初稿后保存。</p>');
+  },
+  'reuse-confirm'(id){
+    const item=data.library.find(e=>e.id===id);
+    if(page==='wizard'){
+      if(w().entries.some(e=>e.id===id)){notify('这段经历已添加。',true);return;}
+      w().entries=w().entries.filter(e=>e.raw.trim() || e.title.trim());
+      w().entries.push(model.copy(item)); save();render();
+    } else edit(r=>r.entries.push({...model.resumeEntry(item),confirmed:false}));
+    closeDialog();
+  },
+  'template-preview'(id){showTemplate(allTemplates().find(t=>t.id===id));},
+  swatch(color){
+    const field=root.querySelector('[data-bind="style:color"]');
+    if(field.value===color)return;
+    lastEdit='';
+    field.value=color;
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  },
+  'import-template':showImport,
+  'example-template'(){
+    const {name,layout,color,size,leading}=model.templates[0];
+    downloadBlob(new Blob([JSON.stringify({schema:1,name,layout,color,size,leading},null,2)],{type:'application/json'}),'简历模板示例.json');
+  },
+  'confirm-import'(){data.custom.push(pendingTemplate);save();closeDialog();render();},
+  'apply-template'(){edit(r=>applyTemplate(r,pendingTemplate));closeDialog();openResume(current());},
+  'new-template'(){
+    if(!allTemplates().some(t=>t.id===pendingTemplate.id))data.custom.push(pendingTemplate);
+    const r=model.draft();applyTemplate(r,pendingTemplate);addResume(r);
+  },
+  panel(id){
+    if(panel===id)return;
+    panel=id;render();
+    root.querySelector('.editing').classList.add('panel-arrival');
+    const target=matchMedia('(max-width:720px)').matches?'#compact-module':'.module-nav [aria-current=true]';
+    root.querySelector(target).focus();
+  },
+  'entry-add'(){
+    const id=model.uid();
+    edit(r=>r.entries.push({id,title:'',text:'',confirmed:true}));
+    const group=root.querySelector('.editing [data-entry="'+id+'"]');
+    group.querySelector('input').focus();
+    reveal(group);
+  },
+  'entry-up'(id){moveEditorRow('entry',id,-1);},
+  'entry-down'(id){moveEditorRow('entry',id,1);},
+  'entry-remove'(id){edit(r=>r.entries=r.entries.filter(e=>e.id!==id));},
+  'entry-confirm'(id){edit(r=>r.entries.find(e=>e.id===id).confirmed=true);},
+  'section-up'(id){moveEditorRow('section',id,-1);},
+  'section-down'(id){moveEditorRow('section',id,1);},
+  'shape-add'(id){
+    if(id==='image'){openDialog('添加图片',files('图片（PNG、JPG 或 WebP，最大 1 MB）','shape-file','.png,.jpg,.jpeg,.webp'));return;}
+    newShape(id);
+  },
+  'shape-left'(id){edit(r=>r.shapes.find(s=>s.id===id).x=54,id);},
+  'shape-center'(id){edit(r=>{const s=r.shapes.find(s=>s.id===id);s.x=Math.round((794-s.w)/2);},id);},
+  'shape-right'(id){edit(r=>{const s=r.shapes.find(s=>s.id===id);s.x=794-54-s.w;},id);},
+  'shape-up'(id){edit(r=>reorder(r.shapes,r.shapes.findIndex(s=>s.id===id),1),id);},
+  'shape-down'(id){edit(r=>reorder(r.shapes,r.shapes.findIndex(s=>s.id===id),-1),id);},
+  'shape-remove'(id){edit(r=>r.shapes=r.shapes.filter(s=>s.id!==id));},
+  undo(){changeHistory(undo,redo);},
+  redo(){changeHistory(redo,undo);},
+  history:showHistory,
+  'save-version'(){
+    const r=current();
+    r.history.unshift(model.snapshot(r,dialog.querySelector('[data-bind=history-note]').value.trim()));
+    save();showHistory();
+  },
+  'view-version'(id){
+    const v=current().history.find(item=>item.id===id);
+    const changes=model.changedSections(current(),v.content);
+    openDialog('历史版本',`<p>${changes.length?'与当前稿有差异的内容包括 '+changes.join('、'):'内容与当前稿一致。'}</p><p>${model.dateLabel(v.at)}　${esc(v.note)}</p><div class="preview-scroll dialog-preview" id="version-preview"></div>
+      <div class="dialog-actions">${button('返回记录','history',{kind:'outline'})}${button('恢复此版本','restore',{id,kind:'primary'})}</div>`,true);
+    showPages(dialog.querySelector('#version-preview'),paginate(v.content),0.82);
+  },
+  restore(id){
+    const r=current(),v=r.history.find(item=>item.id===id);
+    recordEdit(r);
+    data.drafts[data.drafts.indexOf(r)]=model.restore(r,v);save();closeDialog();render();
+    notify('已恢复历史版本。恢复前的稿件已记录。');
+  },
+  'zoom-in'(){zoom=Math.min(2,zoom+.15);refreshPreview(true);},
+  'zoom-out'(){zoom=Math.max(.55,zoom-.15);refreshPreview(true);},
+  download:showDownload,
+  'download-zoom-in'(){scaleDownload(.15);},
+  'download-zoom-out'(){scaleDownload(-.15);},
+  export:exportPdf,
+  print:printPdf
+};
+document.addEventListener('click',event=>{
+  const action=event.target.closest('[data-action]');
+  if(action && !action.disabled) {
+    if(action.dataset.action==='download')showDownload();
+    else actions[action.dataset.action]?.(action.dataset.id);
+    return;
+  }
+  const block=event.target.closest('#editor-preview [data-section]');
+  if(block){
+    const selector=block.dataset.entry?'[data-entry="'+block.dataset.entry+'"] textarea':'.editing input,.editing textarea';
+    focusPanel(block.dataset.section,selector);
+  }
+});
+document.addEventListener('focusin',event=>{
+  if(event.target.dataset.bind!==lastEdit)lastEdit='';
+  if(page==='editor')markSelection();
+});
+document.addEventListener('input',event=>{
+  const el=event.target,key=el.dataset.bind;
+  if(el.hasAttribute('aria-invalid'))el.removeAttribute('aria-invalid');
+  if(el.id==='library-search'){
+    libraryFilter.query=el.value;
+    root.querySelector('#library-list').innerHTML=view.libraryRows(data.library,data.drafts,libraryFilter);
+    return;
+  }
+  if(el.id==='draft-search' || el.id==='draft-sort'){
+    filter[el.id==='draft-search'?'query':'sort']=el.value;
+    root.querySelector('#draft-list').innerHTML=view.draftRows(data.drafts,filter.query,filter.archived,filter.sort);
+    return;
+  }
+  if(!key)return;
+  const [scope,id,field]=key.split(':');
+  const value=el.type==='number'?Number(el.value):el.value;
+  if(el.type==='number' && (!el.value || !el.validity.valid))return;
+  if (['p','w','review','decision'].includes(scope)) {
+    if(scope==='p')w().profile[id]=value;
+    if(scope==='w'){
+      const entry=w().entries.find(e=>e.id===id);
+      entry[field]=value;
+      if(field==='type')view.refreshExample(el.closest('section'),value);
+      if(field==='raw' && value.trim())notice.hidden=true;
+    }
+    if(scope==='review'){
+      w().review[id].text=value;
+      w().review[id].choice='accept';
+      const decision=el.closest('section').querySelector('[data-bind^=decision]');
+      decision.checked=true;
+      decision.removeAttribute('aria-invalid');
+    }
+    if(scope==='decision')w().review[id].choice=value;
+    if(scope==='review'||scope==='decision'){
+      el.closest('section').querySelectorAll('[aria-invalid]').forEach(control=>control.removeAttribute('aria-invalid'));
+      notice.hidden=true;
+      updateReviewCount();
+    }
+    save(); return;
+  }
+  if(scope==='l'){
+    libraryDraft[id]=value;
+    if(id==='type')view.refreshExample(dialog,value);
+    return;
+  }
+  if(!['ep','draft','entry','style','visible','shape','template'].includes(scope))return;
+  const r=current();
+  if (lastEdit!==key || ['template','visible'].includes(scope)){recordEdit(r);lastEdit=key;}
+  if(scope==='ep')r.profile[id]=value;
+  if(scope==='ep' && (id==='name'||id==='contact'))view.updateRequiredFields(root,r.profile);
+  if(scope==='draft')r[id]=value;
+  if(scope==='entry')r.entries.find(e=>e.id===id)[field]=value;
+  if(scope==='style')r.style[id]=value;
+  if(scope==='shape')r.shapes.find(s=>s.id===id)[field]=value;
+  if(scope==='visible')r.hidden=el.checked?r.hidden.filter(k=>k!==id):[...new Set([...r.hidden,id])];
+  if(scope==='template')applyTemplate(r,allTemplates().find(t=>t.id===value));
+  commitEdit(r);
+  if(scope==='draft' && id==='name')root.querySelector('#draft-heading').textContent=value || '未命名简历';
+  if(scope==='template'){
+    for(const control of root.querySelectorAll('[data-bind^="style:"]')){
+      control.value=r.style[control.dataset.bind.split(':')[1]];
+    }
+    reveal(root.querySelector('#editor-preview'));
+  }
+  if(scope==='template'||key==='style:color'){
+    root.querySelectorAll('.swatch').forEach(control=>{
+      control.setAttribute('aria-pressed',String(control.dataset.id===r.style.color.toLowerCase()));
+    });
+  }
+});
+document.addEventListener('focusout',event=>{
+  const el=event.target;
+  if(el.type!=='number' || !el.dataset.bind || (el.value && el.validity.valid))return;
+  const [scope,id,key]=el.dataset.bind.split(':');
+  const r=current();
+  el.value=scope==='style'?r.style[id]:r.shapes.find(s=>s.id===id)[key];
+  notify('请输入 '+el.min+' 至 '+el.max+' 之间的有效数值，已恢复上次设置。',true);
+});
+document.addEventListener('change',async event=>{
+  const el=event.target;
+  const file=el.files?.[0];
+  if(!file)return;
+  try {
+    if(el.id==='shape-file'){
+      const src=await readImage(file);if(!el.isConnected)return;
+      closeDialog();newShape('image',src);
+    }
+    if(el.id==='template-file'){
+      if(/\.json$/i.test(file.name)){
+        if(file.size>16000)throw Error('模板文件过大。');
+        let config;
+        try {config=JSON.parse(await file.text());} catch {throw Error('模板文件不是有效的 JSON。');}
+        if(el.isConnected)showTemplate(model.importTemplate(config),true);
+      } else {
+        if(/\.pdf$/i.test(file.name)){
+          if(file.size>12_000_000 || await file.slice(0,5).text()!=='%PDF-')throw Error('请选择有效且小于 12 MB 的 PDF。');
+        } else await readImage(file);
+        if(!el.isConnected)return;
+        reference={name:file.name,type:/\.pdf$/i.test(file.name)?'application/pdf':file.type};
+        referenceURL=URL.createObjectURL(new Blob([file],{type:reference.type}));updateReference();
+      }
+    }
+  } catch(error){notify(error.message || '无法读取文件，请重试。',true);}
+  finally {el.value='';}
+});
+root.addEventListener('pointerdown',event=>{
+  const el=event.target.closest('#editor-preview [data-shape]');
+  if(!el || event.button!==0)return;
+  const shape=current().shapes.find(s=>s.id===el.dataset.shape);
+  const scale=el.closest('.resume-page').getBoundingClientRect().width/794;
+  el.setPointerCapture(event.pointerId);
+  dragging={el,shape,scale,x:event.clientX,y:event.clientY,baseX:shape.x,baseY:shape.y,id:activeId};
+});
+root.addEventListener('pointermove',event=>{
+  if(!dragging)return;
+  const d=dragging;
+  d.nextX=Math.round(d.baseX+(event.clientX-d.x)/d.scale);
+  d.nextY=Math.round(d.baseY+(event.clientY-d.y)/d.scale);
+  d.el.style.left=d.nextX+'px'; d.el.style.top=d.nextY+'px';
+});
+function endDrag(cancelled=false){
+  if(!dragging)return;
+  const d=dragging;dragging=null;
+  if(d.id!==activeId)return;
+  if(!cancelled && d.nextX!==undefined && (d.nextX!==d.baseX || d.nextY!==d.baseY)){
+    recordEdit(current());d.shape.x=d.nextX;d.shape.y=d.nextY;commitEdit(current());
+  }
+  panel='shapes';render(d.shape.id);
+}
+root.addEventListener('pointerup',()=>endDrag());
+root.addEventListener('pointercancel',()=>endDrag(true));
+document.addEventListener('keydown',event=>{
+  if(page!=='editor'||dialog.open||event.isComposing||!(event.ctrlKey||event.metaKey))return;
+  const key=event.key.toLowerCase();
+  if(key==='s'){event.preventDefault();showHistory();return;}
+  if(event.target.matches('textarea,input,select'))return;
+  if(key==='z'||key==='y'){
+    event.preventDefault();
+    if(key==='y'||event.shiftKey)actions.redo();else actions.undo();
+  }
+});
+window.addEventListener('hashchange',route);
+window.addEventListener('resize',()=>{if(!dragging)refreshPreview(true);});
+route();
+if(loaded.error)showSaveError(loaded.error);

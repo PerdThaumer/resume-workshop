@@ -1,0 +1,137 @@
+import http from 'node:http';
+import {readFile, writeFile, mkdtemp, rm, access} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {spawn} from 'node:child_process';
+import {setTimeout as wait} from 'node:timers/promises';
+
+const port = Number(process.env.PORT || 4173);
+const host = '127.0.0.1';
+const origin = `http://${host}:${port}`;
+const assets = new Map([
+  ['/',['index.html','text/html']], ...['app.js','model.js','preview.js','ui.js','views.js'].map(file => ['/src/'+file,['src/'+file,'text/javascript']]),
+  ['/src/style.css',['src/style.css','text/css']],
+  ['/src/experience.webp',['src/experience.webp','image/webp']]
+]);
+const printStyles = await readFile(new URL('./src/style.css',import.meta.url),'utf8');
+const browsers = [
+  process.env.RESUME_BROWSER,
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/chromium','/usr/bin/google-chrome','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+].filter(Boolean);
+let printing = false;
+
+async function renderPDF(browser,temp,input) {
+  const profile=join(temp,'profile');
+  const process=spawn(browser,['--headless','--disable-gpu','--no-first-run','--disable-background-networking',
+    '--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{windowsHide:true,stdio:'ignore'});
+  let failure, socket, timer;
+  process.on('error',error=>failure=error);
+  try {
+    let port;
+    for(let i=0;i<100 && !port;i+=1){
+      if(failure)throw failure;
+      try {port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split(/\s/)[0];}
+      catch {await wait(100);}
+    }
+    if(!port)throw Error('浏览器启动超时');
+    const targets=await (await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(4000)})).json();
+    socket=new WebSocket(targets.find(target=>target.type==='page').webSocketDebuggerUrl);
+    let next=0;
+    const pending=new Map();
+    const events=new Map();
+    socket.addEventListener('message',event=>{
+      const message=JSON.parse(event.data);
+      if(message.method)events.get(message.method)?.();
+      if(!pending.has(message.id))return;
+      const {resolve,reject}=pending.get(message.id);
+      pending.delete(message.id);
+      if(message.error)reject(Error(message.error.message));else resolve(message.result);
+    });
+    const send=(method,params={})=>new Promise((resolve,reject)=>{
+      pending.set(++next,{resolve,reject});
+      socket.send(JSON.stringify({id:next,method,params}));
+    });
+    const render=async()=>{
+      await new Promise((resolve,reject)=>{
+        socket.addEventListener('open',resolve,{once:true});
+        socket.addEventListener('error',reject,{once:true});
+      });
+      await send('Page.enable');
+      const loaded=new Promise(resolve=>events.set('Page.loadEventFired',resolve));
+      const navigation=await send('Page.navigate',{url:pathToFileURL(input).href});
+      if(navigation.errorText)throw Error(navigation.errorText);
+      await loaded;
+      await send('Runtime.evaluate',{expression:'document.fonts.ready.then(() => true)',awaitPromise:true,returnByValue:true});
+      const result=await send('Page.printToPDF',{preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false});
+      return Buffer.from(result.data,'base64');
+    };
+    return await Promise.race([render(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('PDF 排版超时')),18000);})]);
+  } finally {
+    clearTimeout(timer);
+    if(socket?.readyState===WebSocket.OPEN)socket.close();
+    process.kill();
+  }
+}
+
+async function pdf(req,res) {
+  if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') {
+    res.writeHead(403).end();
+    return;
+  }
+  if (printing) {res.writeHead(429).end(); return;}
+  let size = 0;
+  let temp;
+  printing = true;
+  try {
+    const chunks = [];
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > 16_000_000) {res.writeHead(413).end(); return;}
+      chunks.push(chunk);
+    }
+    const {pages} = JSON.parse(Buffer.concat(chunks).toString());
+    if (typeof pages !== 'string' || !pages.startsWith('<div class="print-pages">') ||
+        /<(?!\/?(?:div|article|header|h[1-4]|p|span|strong|img|aside|main)\b)[^>]*>/i.test(pages)) {
+      res.writeHead(400).end();
+      return;
+    }
+    let browser;
+    for (const candidate of browsers) {
+      try {await access(candidate); browser = candidate; break;} catch {}
+    }
+    if (!browser) {res.writeHead(503).end(); return;}
+    temp = await mkdtemp(join(tmpdir(),'resume-workshop-'));
+    const input = join(temp,'resume.html');
+    await writeFile(input,`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+      <style>${printStyles}</style><body class="export-file">${pages}</body></html>`);
+    const data = await renderPDF(browser,temp,input);
+    if (data.subarray(0,5).toString() !== '%PDF-') throw Error('Invalid PDF');
+    res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="resume.pdf"'}).end(data);
+  } catch (error) {
+    console.error('PDF 导出失败', error.code || error.message);
+    if (!res.headersSent) res.writeHead(500).end();
+  } finally {
+    if (temp) await rm(temp,{recursive:true,force:true,maxRetries:4,retryDelay:300}).catch(()=>{});
+    printing = false;
+  }
+}
+
+http.createServer(async (req,res) => {
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  if (req.headers.host !== `${host}:${port}`) {res.writeHead(403).end(); return;}
+  if (req.method === 'POST' && req.url === '/pdf') {await pdf(req,res); return;}
+  const asset = assets.get(req.url);
+  if (!asset || req.method !== 'GET') {res.writeHead(404).end(); return;}
+  try {
+    res.writeHead(200,{'Content-Type':asset[1].startsWith('text/')?asset[1]+'; charset=utf-8':asset[1]});
+    res.end(await readFile(fileURLToPath(new URL(asset[0],import.meta.url))));
+  } catch {res.end();}
+}).listen(port,host,() => console.log(`简历工坊已启动：${origin}`));

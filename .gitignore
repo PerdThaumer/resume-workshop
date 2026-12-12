@@ -1,0 +1,14 @@
+node_modules/
+coverage/
+.env
+.env.*
+*.log
+.resume-preview*.png
+*.pdf
+*.docx
+*.key
+*.pem
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
