@@ -147,7 +147,7 @@ function render(openShape='') {
     editor:()=>view.editorView(current(),panel,undo.get(activeId)?.length,allTemplates(),redo.get(activeId)?.length)
   };
   root.innerHTML=view.shell(page,pages[page]());
-  if(page==='templates'){
+  if(page==='templates' || root.querySelector('.paper-deck')){
     const templates=allTemplates();
     root.querySelectorAll('.template-sheet').forEach((sheet,index)=>{
       const resume=sampleResume();
@@ -421,6 +421,7 @@ function sampleResume(){
     {title:'校设计协会 · 视觉设计组',text:'参与招新活动的视觉设计，整理报名流程，为社团制作招新海报、报名指南和现场指引。'},
     {title:'课程项目 · 图书馆座位预约',text:'观察同学查找空位和签到的过程，绘制用户流程图。根据试用反馈调整楼层筛选与取消预约的入口。'}
   ]);
+  sample.internship='校园服务中心 · 产品设计助理\n整理新生在报到期间的常见问题，按办理地点和截止时间重排入学清单。用 Figma 制作手机端原型，邀请同学试用，记录他们在哪一步需要帮助。';
   sample.summary='关注校园公共服务与日常使用体验，习惯通过访谈和原型测试发现问题。希望在产品设计岗位参与从需求梳理到交互验证的过程。';
   return sample;
 }
@@ -597,33 +598,29 @@ function startWizard(type){
   save();
   navigate('wizard');
 }
+function selectSample(id){
+  const note=root.querySelector('.source-note');
+  const pages=[...root.querySelectorAll('.deck-page')];
+  const active=pages.findIndex(el=>el.dataset.id===(id || note.dataset.id));
+  if(active<0)return;
+  note.hidden=Boolean(id);
+  note.classList.toggle('sample-stage',!id);
+  note.dataset.id=pages[active].dataset.id;
+  pages.forEach((el,index)=>{
+    const center=index===active;
+    el.dataset.slot=['center','left','right'][(index-active+pages.length)%pages.length];
+    el.hidden=center && !id;
+    el.classList.toggle('sample-stage',center && Boolean(id));
+    el.dataset.action=center?'template-preview':'sample-layout';
+    el.setAttribute('aria-label',(center?'放大':'切换到')+model.templates[index].name);
+  });
+  root.querySelectorAll('.sample-controls button').forEach(el=>
+    el.setAttribute('aria-pressed',String((el.dataset.id || null)===id)));
+  if(document.activeElement===document.body)root.querySelector('.sample-stage').focus({preventScroll:true});
+}
 const actions={
-  'sample-source'(){
-    const stage=root.querySelector('.sample-stage');
-    if(stage.dataset.action==='sample-layout')return;
-    stage.dataset.action='sample-layout';
-    stage.setAttribute('aria-label','查看整理后的简历示例');
-    stage.innerHTML=`<div class="source-note sample-arrival"><strong>林知夏的课程作业</strong>
-      <blockquote>我们做了个校园二手交易小程序。我整理了访谈记录，梳理了怎么发布闲置物品，还画了商品详情页和交易页面，做成了交互原型。</blockquote>
-      <span>查看整理结果 →</span></div>`;
-    root.querySelector('[data-action=sample-source]').setAttribute('aria-pressed','true');
-    root.querySelectorAll('.sample-controls [data-action=sample-layout]').forEach(control=>control.setAttribute('aria-pressed','false'));
-  },
-  'sample-layout'(id){
-    const stage=root.querySelector('.sample-stage');
-    const template=model.templates.find(item=>item.id===id);
-    if(!template || stage.querySelector('.sample-'+template.layout))return;
-    stage.innerHTML=view.sample(template.layout);
-    stage.style.setProperty('--sample-color',template.color);
-    stage.dataset.id=id;
-    stage.dataset.action='template-preview';
-    stage.setAttribute('aria-label','放大'+template.name+'模板预览');
-    stage.firstElementChild.classList.add('sample-arrival');
-    root.querySelector('[data-action=sample-source]').setAttribute('aria-pressed','false');
-    root.querySelectorAll('.sample-controls [data-action="sample-layout"]').forEach(control=>{
-      control.setAttribute('aria-pressed',String(control.dataset.id===id));
-    });
-  },
+  'sample-source'(){selectSample(null);},
+  'sample-layout'(id){selectSample(id);},
   backup(){
     downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'简历工坊资料备份.json');
   },

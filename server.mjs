@@ -14,7 +14,6 @@ const assets = new Map([
   ['/src/style.css',['src/style.css','text/css']],
   ['/src/experience.webp',['src/experience.webp','image/webp']]
 ]);
-const printStyles = await readFile(new URL('./src/style.css',import.meta.url),'utf8');
 const browsers = [
   process.env.RESUME_BROWSER,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -106,6 +105,7 @@ async function pdf(req,res) {
     if (!browser) {res.writeHead(503).end(); return;}
     temp = await mkdtemp(join(tmpdir(),'resume-workshop-'));
     const input = join(temp,'resume.html');
+    const printStyles = await readFile(new URL('./src/style.css',import.meta.url),'utf8');
     await writeFile(input,`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
       <style>${printStyles}</style><body class="export-file">${pages}</body></html>`);

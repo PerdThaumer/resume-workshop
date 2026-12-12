@@ -10,18 +10,6 @@ export function shell(page,content) {
     <main class="main ${page==='editor'?'workspace-editor':''}">${content}</main></div>`;
 }
 
-export function sample(layout) {
-  return `<div class="sample sample-${layout}" aria-hidden="true">
-    <div class="sample-name">林知夏<small>产品设计实习生</small></div>
-    <div class="sample-content">
-      ${layout==='portfolio'?'<strong>作品集</strong><p>portfolio.example.com</p>':''}
-      <strong>教育背景</strong><p>示例大学　数字媒体设计　本科</p>
-      <strong>项目经历</strong><b>校园二手交易小程序</b>
-      <p>整理访谈记录，梳理闲置物品发布流程。<br>设计商品详情页与交易页面，完成交互原型。</p>
-      <strong>校园活动</strong><p>校设计协会　视觉设计组</p>
-    </div></div>`;
-}
-
 function templateCard(item) {
   return `<button class="template-card" type="button" data-action="template-preview" data-id="${esc(item.id)}">
     <span class="thumb-art thumb-${item.layout}" aria-hidden="true"><span class="template-sheet"></span></span>
@@ -43,19 +31,24 @@ export function draftRows(drafts, query='', archived=false, sort='recent') {
       button('归档','archive',{id:r.id,kind:'text'})+button('复制','copy',{id:r.id,symbol:'copy',kind:'text'})+button('编辑','open',{id:r.id,symbol:'arrow',kind:'outline'})}</div></div>`).join('');
 }
 
-const starters={
-  course:['课程作业','做过调研、报告或小组展示？'],
-  club:['社团活动','组织过招新、宣传或演出？'],
-  contest:['竞赛','做过建模、答辩或作品提交？'],
-  personal:['个人项目','自己做过网页、作品或小工具？']
-};
 function experienceStarters(){
   return `<section class="dash-section starters"><div class="section-head">
-    <h2>从哪段经历写起？</h2><a href="#templates" class="text-link">先选模板 ${icon('arrow',16)}</a></div>
-    <div class="starter-list">${Object.entries(starters).map(([type,[title,hint]])=>
-      `<button class="starter" data-action="start-type" data-id="${type}">
-        <strong>${title}${icon('arrow',18)}</strong><span>${hint}</span>
-        <q>${esc(examples[type])}</q></button>`).join('')}</div></section>`;
+    <h2>从哪段经历写起？</h2><a href="#templates" class="text-link">浏览模板 ${icon('arrow',16)}</a></div>
+    ${categoryGrid('start-type')}</section>`;
+}
+function showcase(templates){
+  return `<div class="hero-visual" role="group" aria-label="比较简历版式">
+    <div class="paper-deck">
+      ${templates.map((t,i)=>`<button class="deck-page ${i?'':'sample-stage'}" data-slot="${['center','left','right'][i]}" data-action="${i?'sample-layout':'template-preview'}" data-id="${t.id}" aria-label="${i?'切换到':'放大'}${t.name}">
+        <span class="template-sheet sample-${t.layout}" aria-hidden="true"></span></button>`).join('')}
+      <button class="source-note" hidden data-action="sample-layout" data-id="clean">
+        <strong>林知夏的课程作业</strong>
+        <blockquote>我们做了个校园二手交易小程序。我整理了访谈记录，梳理了怎么发布闲置物品，还画了商品详情页和交易页面，做成了交互原型。</blockquote>
+        <span>查看整理结果 ${icon('arrow',16)}</span></button>
+    </div>
+    <div class="sample-controls"><button data-action="sample-source" aria-pressed="false">经历原话</button>
+      ${templates.map((t,i)=>`<button data-action="sample-layout" data-id="${t.id}" aria-pressed="${i===0}">${t.name}</button>`).join('')}
+    </div></div>`;
 }
 export function home(data,templates,filter) {
   const returning=data.drafts.length>0;
@@ -63,15 +56,10 @@ export function home(data,templates,filter) {
   const create=button(data.wizard?'继续填写经历':'从经历生成','start',{kind:'primary',symbol:'arrow'});
   const blank=button('新建空白简历','blank',{kind:'outline',symbol:'plus'});
   const intro=`<section class="hero"><div class="hero-copy">
-    <h1>把校园经历<br><em>写进第一份简历</em></h1>
-    <p>${data.wizard?'已填写到「'+stepNames[data.wizard.step]+'」，可以从这里继续。':'写一段你做过的事，补充个人分工和成果。<br>核对文字后，就能预览和下载简历。'}</p>
+    <h1>把校园经历，<em>写进简历。</em></h1>
+    <p>${data.wizard?'已填写到「'+stepNames[data.wizard.step]+'」，可以从这里继续。':'写下你做过的事，<wbr>整理成一份可编辑的简历。'}</p>
     <div class="actions">${create}${blank}</div></div>
-    <div class="hero-visual" role="group" aria-label="比较简历版式">
-      <button class="sample-stage" data-action="template-preview" data-id="clean" aria-label="放大简洁单栏模板预览">${sample('clean')}</button>
-      <div class="sample-controls"><button data-action="sample-source" aria-pressed="false">经历原话</button>
-        ${templates.slice(0,3).map((t,i)=>`<button data-action="sample-layout" data-id="${esc(t.id)}" aria-pressed="${i===0}">${esc(t.name)}</button>`).join('')}
-      </div>
-    </div></section>`;
+    ${showcase(templates.slice(0,3))}</section>`;
   const recent=latest?`<section class="recent-feature"><div class="recent-copy">
     <p>上次编辑于 <time datetime="${esc(latest.updated)}">${dateLabel(latest.updated)}</time></p>
     <h1>${esc(latest.name.trim() || '未命名简历')}</h1>
@@ -90,7 +78,7 @@ export function home(data,templates,filter) {
     ${!returning && !data.wizard?experienceStarters():''}</div>`;
 }
 export function templateCenter(templates) {
-  return `<div class="standard templates"><div class="section-head page-heading"><div><h1>模板中心</h1><p>点击纸面放大查看，确认后再使用。</p></div>${button('上传模板或参考','import-template',{kind:'outline',symbol:'upload'})}</div><div class="template-grid">${templates.map(templateCard).join('')}</div></div>`;
+  return `<div class="standard templates"><div class="section-head page-heading"><div><h1>模板中心</h1><p>选择一份版式，放大查看完整简历。</p></div>${button('上传模板或参考','import-template',{kind:'outline',symbol:'upload'})}</div><div class="template-grid">${templates.map(templateCard).join('')}</div></div>`;
 }
 const categoryHints={
   course:'课程调研、小组展示',
@@ -102,13 +90,15 @@ function categoryArt(type){
   return `<span class="category-art" data-category="${esc(type)}" aria-hidden="true"></span>`;
 }
 function libraryStarters(){
-  return `<section class="library-start"><h2>选择一类经历开始记录</h2>
-    <div class="category-grid">${Object.entries(types).map(([type,label])=>
-      `<button class="category-choice" data-action="library-new" data-id="${type}">
+  return `<section class="library-start"><h2>选择一类经历开始记录</h2>${categoryGrid('library-new')}</section>`;
+}
+function categoryGrid(action){
+  return `<div class="category-grid">${Object.entries(types).map(([type,label])=>
+      `<button class="category-choice" data-action="${action}" data-id="${type}">
         ${categoryArt(type)}
         <span class="category-copy"><strong>${label}</strong><span>${categoryHints[type]}</span></span>
         ${icon('arrow',19)}
-      </button>`).join('')}</div></section>`;
+      </button>`).join('')}</div>`;
 }
 export function libraryRows(items,drafts,filter){
   const query=filter.query.trim().toLowerCase();
@@ -182,7 +172,7 @@ export function updateRequiredFields(container,profile){
     if(label)label.textContent=profileLabel(key,profile);
   }
 }
-const swatches={'松绿':'#23483d','海蓝':'#284657','栗棕':'#574838','石墨':'#30343b','靛青':'#414776','酒红':'#803746'};
+const swatches={'钴蓝':'#164b93','海蓝':'#284657','陶土':'#9b4428','松绿':'#23483d','石墨':'#30343b','靛青':'#414776','酒红':'#803746'};
 function colorChoices(color){
   return `<fieldset class="color-choices"><legend>标题与分隔线颜色</legend>
     ${Object.entries(swatches).map(([name,hex])=>`<button type="button" class="swatch" style="--tone:${hex}" data-action="swatch" data-id="${hex}" title="${name}" aria-label="${name}" aria-pressed="${hex===color.toLowerCase()}"></button>`).join('')}

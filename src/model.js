@@ -10,9 +10,9 @@ export const examples = {
 };
 export const fields = {name:'姓名', school:'学校', major:'专业', grade:'年级或预计毕业时间', target:'求职方向', contact:'联系方式', links:'作品链接'};
 export const templates = [
-  {id:'clean', name:'简洁单栏', detail:'适合第一次投递，阅读顺序清晰。', layout:'clean', color:'#23483d', size:14, leading:1.55},
+  {id:'clean', name:'简洁单栏', detail:'适合第一次投递，阅读顺序清晰。', layout:'clean', color:'#164b93', size:14, leading:1.55},
   {id:'columns', name:'信息双栏', detail:'左侧集中展示姓名与联系方式。', layout:'columns', color:'#284657', size:14, leading:1.55},
-  {id:'portfolio', name:'作品优先', detail:'优先展示作品链接和项目经历。', layout:'portfolio', color:'#574838', size:14, leading:1.6}
+  {id:'portfolio', name:'作品优先', detail:'优先展示作品链接和项目经历。', layout:'portfolio', color:'#9b4428', size:14, leading:1.6}
 ];
 export const emptyProfile = () => Object.fromEntries(Object.keys(fields).map(key => [key,'']));
 export const experience = (type='course') => ({id:uid(), type, title:'', raw:'', role:'', tools:'', outcome:'', updated:now()});
