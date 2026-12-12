@@ -16,12 +16,14 @@ const undo=new Map();
 const redo=new Map();
 const filter={query:'',archived:false,sort:'recent'};
 const libraryFilter={type:'',query:''};
-let previewPosition=0;
+let templateSource='', comparison;
+const selectedDraft=()=>page==='templates'?data.drafts.find(r=>r.id===templateSource && !r.archived):undefined;
+let previewPosition=0, fitSheet=false;
 let compactPane='edit';
 let lastEdit='';
 let page='home', activeId='', panel='profile', zoom=1, downloadZoom=1;
 let libraryDraft, pendingTemplate, reference, referenceURL, downloadState, dragging;
-let noticeTimer, frame, modalFocus;
+let noticeTimer, frame, previewTimer, modalFocus;
 let exporting=false;
 const current=()=>data.drafts.find(r=>r.id===activeId);
 const allTemplates=()=>[...model.templates,...data.custom];
@@ -99,8 +101,9 @@ function route() {
   if (next==='wizard' && w()) page='wizard';
   if (next==='editor' && data.drafts.some(r=>r.id===id)) {
     page='editor'; activeId=id;
-    if (previous!==id) {previewPosition=0;panel='profile'; zoom=1;compactPane='edit';}
+    if (previous!==id) {previewPosition=0;panel='profile'; fitSheet=false;zoom=1;compactPane='edit';}
   }
+  if(page==='templates')templateSource=oldPage==='editor'?activeId:'';
   window.scrollTo(0,0);
   render();
   const main=root.querySelector('main');
@@ -142,19 +145,13 @@ function render(openShape='') {
   const pages={
     home:()=>view.home(data,allTemplates(),filter),
     library:()=>view.libraryView(data.library,data.drafts,libraryFilter),
-    templates:()=>view.templateCenter(allTemplates()),
+    templates:()=>view.templateCenter(allTemplates(),data.drafts,templateSource),
     wizard:()=>view.wizardView(w(),data.library.length>0),
     editor:()=>view.editorView(current(),panel,undo.get(activeId)?.length,allTemplates(),redo.get(activeId)?.length)
   };
   root.innerHTML=view.shell(page,pages[page]());
   if(page==='templates' || root.querySelector('.paper-deck')){
-    const templates=allTemplates();
-    root.querySelectorAll('.template-sheet').forEach((sheet,index)=>{
-      const resume=sampleResume();
-      applyTemplate(resume,templates[index]);
-      sheet.append(paginate(resume).pages.firstElementChild);
-      sheetObserver.observe(sheet);
-    });
+    paintTemplates();
   }
   if(page==='wizard')updateReviewCount();
   const recent=root.querySelector('.recent-paper');
@@ -192,12 +189,28 @@ function setCompactPane(pane){
   if(pane==='preview')refreshPreview();
   if(changed)reveal(root.querySelector(pane==='preview'?'.preview-panel':'.editing'));
 }
-function refreshPreview(keepPage=false) {
+function pageFit(viewport){
+  const css=getComputedStyle(viewport);
+  const width=Math.min(794,Math.max(160,viewport.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight)-2));
+  const height=viewport.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom)-48;
+  return Math.min(1,Math.max(120,height)*794/1122/width);
+}
+function refreshPreview(keepPage=false, jumpTo=null) {
   cancelAnimationFrame(frame);
-  frame=requestAnimationFrame(()=>{
+  clearTimeout(previewTimer);
+  const paint=()=>{
+    cancelAnimationFrame(frame);
+    clearTimeout(previewTimer);
     const container=document.querySelector('#editor-preview');
     if (!container || page!=='editor' || !container.clientWidth) return;
     const result=paginate(current());
+    document.querySelector('#preview-warnings').innerHTML=result.warnings.length?`<p class="warning">${result.warnings.map(esc).join(' ')}</p>`:'';
+    const overview=fitSheet && matchMedia('(min-width:901px)').matches;
+    if(overview)zoom=pageFit(container);
+    else if(fitSheet){fitSheet=false;zoom=1;}
+    const toggle=root.querySelector('[data-action=fit-sheet]');
+    toggle.textContent=overview?'适宽':'整页';
+    toggle.setAttribute('aria-pressed',String(overview));
     const top=container.childElementCount?container.scrollTop:previewPosition;
     if(keepPage && container.childElementCount){
       redrawAtReadingPosition(container,result,zoom);
@@ -205,6 +218,8 @@ function refreshPreview(keepPage=false) {
       showPages(container,result,zoom);
       container.scrollTop=top;
     }
+    const target=jumpTo===null?null:container.children[jumpTo];
+    if(target)container.scrollTop+=target.getBoundingClientRect().top-container.getBoundingClientRect().top-12;
     markSelection();
     if(!container.querySelector('.resume-header,.resume-block,.resume-shape')){
       container.querySelector('.paper-frame')?.insertAdjacentHTML('afterbegin',`
@@ -223,8 +238,10 @@ function refreshPreview(keepPage=false) {
       count.innerHTML=`<select id="preview-jump" aria-label="跳至预览页">${options}</select> / ${result.count}`;
       updatePageNumber(container);
     }
-    document.querySelector('#preview-warnings').innerHTML=result.warnings.length?`<p class="warning">${result.warnings.map(esc).join(' ')}</p>`:'';
-  });
+  };
+  frame=requestAnimationFrame(paint);
+  // A throttled browser can pause animation frames during a viewport switch.
+  previewTimer=setTimeout(paint,120);
 }
 function updatePageNumber(container){
   const select=root.querySelector('#preview-jump');
@@ -261,6 +278,7 @@ function openDialog(title,content,wide=false) {
   (field || dialog.querySelector('.icon-button')).focus({preventScroll:true});
 }
 function closeDialog() {if (dialog.open) dialog.close();}
+dialog.addEventListener('close',()=>{if(!dialog.open)comparison=null;});
 dialog.addEventListener('close',()=>{if (!dialog.open && modalFocus?.isConnected) modalFocus.focus();});
 function openResume(resume) {closeDialog(); navigate('editor/'+resume.id);}
 function addResume(resume) {data.drafts.unshift(resume);save();openResume(resume);}
@@ -425,17 +443,50 @@ function sampleResume(){
   sample.summary='关注校园公共服务与日常使用体验，习惯通过访谈和原型测试发现问题。希望在产品设计岗位参与从需求梳理到交互验证的过程。';
   return sample;
 }
+function layoutFor(source,template){
+  const resume=source?model.snapshot(source).content:sampleResume();
+  applyTemplate(resume,template);
+  return paginate(resume);
+}
+function paintTemplates(){
+  const templates=allTemplates();
+  const source=selectedDraft();
+  root.querySelectorAll('.template-sheet').forEach((sheet,index)=>{
+    const layout=layoutFor(source,templates[index]);
+    sheet.replaceChildren(layout.pages.firstElementChild);
+    const count=sheet.closest('.template-card')?.querySelector('.sheet-count');
+    if(count)count.textContent=layout.count+' 页';
+    sheetObserver.observe(sheet);
+  });
+}
+function drawComparison(){
+  const preview=dialog.querySelector('#template-preview');
+  if(!preview || !dialog.open || !comparison)return;
+  const {layout,expanded}=comparison;
+  const desktop=matchMedia('(min-width:901px)').matches;
+  const width=Math.min(794,Math.max(160,preview.clientWidth-26));
+  const fit=desktop?pageFit(preview):1;
+  const scale=expanded?Math.max(1.18,794/width):fit;
+  redrawAtReadingPosition(preview,layout,scale);
+  dialog.querySelector('#compare-count').textContent=layout.count+' 页';
+  const warning=dialog.querySelector('#compare-warning');
+  warning.hidden=!layout.warnings.length;
+  warning.textContent=layout.warnings.join(' ');
+  const toggle=dialog.querySelector('[data-action=template-zoom]');
+  toggle.textContent=expanded?(desktop?'查看整页':'适应宽度'):'放大';
+  toggle.setAttribute('aria-pressed',String(expanded));
+}
 function showTemplate(template, imported=false) {
   pendingTemplate=template;
-  const active=current();
-  const sample=active?model.snapshot(active).content:sampleResume();
-  applyTemplate(sample,template);
-  openDialog(esc(template.name),`<p>${active?'正在预览「'+esc(active.name || '未命名简历')+'」的排版效果。':'示例内容仅供预览。'}</p><div id="template-preview" class="preview-scroll dialog-preview"></div><div class="dialog-actions">${imported?button('添加到模板中心','confirm-import',{kind:'primary'}):''}
-    ${!imported && current()?button('应用到当前稿','apply-template',{kind:'outline'}):''}${button('用此模板新建','new-template',{kind:imported?'outline':'primary'})}</div>`,true);
-  const layout=paginate(sample);
-  const preview=dialog.querySelector('#template-preview');
-  if(layout.warnings.length)preview.insertAdjacentHTML('beforebegin','<p class="warning">'+esc(layout.warnings.join(' '))+'</p>');
-  showPages(preview,layout,0.8);
+  const source=selectedDraft();
+  comparison={source,expanded:false,layout:layoutFor(source,template)};
+  const title=source?'试排 · '+esc(source.name || '未命名简历'):imported?esc(template.name):'模板预览';
+  openDialog(title,`${view.templateToolbar(allTemplates(),template.id,imported)}
+    <p id="compare-warning" class="warning" hidden></p>
+    <div id="template-preview" class="preview-scroll dialog-preview" tabindex="0" aria-label="简历预览"></div>
+    <div class="dialog-actions">${imported?button('添加到模板中心','confirm-import',{kind:'primary'}):''}
+    ${source && !imported?button('应用到此稿','apply-template',{kind:'outline'})+button('另存为副本','copy-template',{kind:'primary',symbol:'copy'}):button('用此模板新建','new-template',{kind:imported?'outline':'primary'})}</div>`,true);
+  drawComparison();
 }
 function showHistory() {
   const r=current();
@@ -647,7 +698,13 @@ const actions={
     root.querySelector('#library-list').innerHTML=view.libraryRows(data.library,data.drafts,libraryFilter);
     reveal(root.querySelector('#library-list'));
   },
-  fit(){zoom=1;refreshPreview(true);},
+  fit(){fitSheet=false;zoom=1;refreshPreview(true);},
+  'fit-sheet'(){
+    fitSheet=!fitSheet;
+    zoom=1;
+    const index=Number(root.querySelector('#preview-jump')?.value || 0);
+    refreshPreview(false,index);
+  },
   'first-entry'(){
     const resume=current();
     compactPane='edit';
@@ -780,6 +837,11 @@ const actions={
     closeDialog();
   },
   'template-preview'(id){showTemplate(allTemplates().find(t=>t.id===id));},
+  'compare-option'(id){
+    const select=dialog.querySelector('#compare-layout');
+    select.value=id;
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+  },
   swatch(color){
     const field=root.querySelector('[data-bind="style:color"]');
     if(field.value===color)return;
@@ -793,7 +855,25 @@ const actions={
     downloadBlob(new Blob([JSON.stringify({schema:1,name,layout,color,size,leading},null,2)],{type:'application/json'}),'简历模板示例.json');
   },
   'confirm-import'(){data.custom.push(pendingTemplate);save();closeDialog();render();},
-  'apply-template'(){edit(r=>applyTemplate(r,pendingTemplate));closeDialog();openResume(current());},
+  'template-zoom'(){
+    comparison.expanded=!comparison.expanded;
+    drawComparison();
+    dialog.querySelector('#template-preview').scrollLeft=0;
+  },
+  'copy-template'(){
+    const source=comparison.source;
+    const copy=model.duplicate(source,(source.name || '未命名简历')+' · '+pendingTemplate.name);
+    applyTemplate(copy,pendingTemplate);
+    addResume(copy);
+  },
+  'apply-template'(){
+    const draft=comparison.source;
+    recordEdit(draft);
+    applyTemplate(draft,pendingTemplate);
+    draft.updated=model.now();
+    save();
+    openResume(draft);
+  },
   'new-template'(){
     if(!allTemplates().some(t=>t.id===pendingTemplate.id))data.custom.push(pendingTemplate);
     const r=model.draft();applyTemplate(r,pendingTemplate);addResume(r);
@@ -849,8 +929,8 @@ const actions={
     data.drafts[data.drafts.indexOf(r)]=model.restore(r,v);save();closeDialog();render();
     notify('已恢复历史版本。恢复前的稿件已记录。');
   },
-  'zoom-in'(){zoom=Math.min(2,zoom+.15);refreshPreview(true);},
-  'zoom-out'(){zoom=Math.max(.55,zoom-.15);refreshPreview(true);},
+  'zoom-in'(){fitSheet=false;zoom=Math.min(2,zoom+.15);refreshPreview(true);},
+  'zoom-out'(){fitSheet=false;zoom=Math.max(.55,zoom-.15);refreshPreview(true);},
   download:showDownload,
   'download-zoom-in'(){scaleDownload(.15);},
   'download-zoom-out'(){scaleDownload(-.15);},
@@ -954,6 +1034,22 @@ document.addEventListener('focusout',event=>{
 });
 document.addEventListener('change',async event=>{
   const el=event.target;
+  if(el.id==='template-source'){
+    templateSource=el.value;
+    paintTemplates();
+    reveal(root.querySelector('.template-grid'));
+    return;
+  }
+  if(el.id==='compare-layout'){
+    pendingTemplate=allTemplates().find(t=>t.id===el.value);
+    dialog.querySelectorAll('[data-action=compare-option]').forEach(item=>item.setAttribute('aria-pressed',String(item.dataset.id===el.value)));
+    comparison.layout=layoutFor(comparison.source,pendingTemplate);
+    drawComparison();
+    const preview=dialog.querySelector('#template-preview');
+    preview.scrollTo(0,0);
+    reveal(preview.firstElementChild);
+    return;
+  }
   const file=el.files?.[0];
   if(!file)return;
   try {
@@ -1016,6 +1112,6 @@ document.addEventListener('keydown',event=>{
   }
 });
 window.addEventListener('hashchange',route);
-window.addEventListener('resize',()=>{if(!dragging)refreshPreview(true);});
+window.addEventListener('resize',()=>{if(!dragging)refreshPreview(true);drawComparison();});
 route();
 if(loaded.error)showSaveError(loaded.error);

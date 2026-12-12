@@ -13,7 +13,7 @@ export function shell(page,content) {
 function templateCard(item) {
   return `<button class="template-card" type="button" data-action="template-preview" data-id="${esc(item.id)}">
     <span class="thumb-art thumb-${item.layout}" aria-hidden="true"><span class="template-sheet"></span></span>
-    <span class="template-title">${esc(item.name)}${icon('arrow',16)}</span>
+    <span class="template-title">${esc(item.name)}<small class="sheet-count"></small>${icon('arrow',16)}</span>
     <span class="template-description">${esc(item.detail)}</span></button>`;
 }
 
@@ -77,8 +77,27 @@ export function home(data,templates,filter) {
   return `<div class="dashboard">${returning?records:intro}
     ${!returning && !data.wizard?experienceStarters():''}</div>`;
 }
-export function templateCenter(templates) {
-  return `<div class="standard templates"><div class="section-head page-heading"><div><h1>模板中心</h1><p>选择一份版式，放大查看完整简历。</p></div>${button('上传模板或参考','import-template',{kind:'outline',symbol:'upload'})}</div><div class="template-grid">${templates.map(templateCard).join('')}</div></div>`;
+function draftPicker(drafts,selected){
+  const available=drafts.filter(r=>!r.archived);
+  if(!available.length)return '';
+  return `<label class="draft-picker">预览内容<select id="template-source">
+    <option value="">示例简历</option>
+    ${available.map(r=>`<option value="${esc(r.id)}" ${r.id===selected?'selected':''}>${esc(r.name.trim() || '未命名简历')} · ${dateLabel(r.updated)}</option>`).join('')}
+  </select></label>`;
+}
+export function templateCenter(templates,drafts,selected) {
+  return `<div class="standard templates"><div class="section-head page-heading"><div><h1>模板中心</h1><p>用同一份内容比较版式和页数。</p></div>${button('上传模板或参考','import-template',{kind:'outline',symbol:'upload'})}</div>
+    ${draftPicker(drafts,selected)}
+    <div class="template-grid">${templates.map(templateCard).join('')}</div></div>`;
+}
+export function templateToolbar(templates,selected,imported){
+  return `<div class="template-toolbar">
+    ${imported?'':`<div class="compare-options" role="group" aria-label="比较版式">${templates.map(t=>
+      `<button data-action="compare-option" data-id="${esc(t.id)}" aria-pressed="${t.id===selected}"><strong>${esc(t.name)}</strong><span>${esc(t.detail)}</span></button>`).join('')}</div>`}
+    ${imported?'<strong>导入预览</strong>':`<select id="compare-layout" aria-label="切换预览版式">${templates.map(t=>`<option value="${esc(t.id)}" ${selected===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`}
+    <output id="compare-count" aria-live="polite"></output>
+    <button type="button" data-action="template-zoom" aria-pressed="false">放大</button>
+  </div>`;
 }
 const categoryHints={
   course:'课程调研、小组展示',
@@ -201,5 +220,5 @@ export function editorView(r,panel,undo,allTemplates,redo) {
     <div class="compact-jump" role="group" aria-label="编辑器视图"><button data-action="jump-edit" aria-pressed="true">${icon('pencil',16)}编辑内容</button><button data-action="jump-preview" aria-pressed="false">${icon('eye',16)}预览简历</button></div>
     <div class="editor-grid"><label class="compact-module">编辑模块<select id="compact-module">${Object.entries(panels).map(([key,label])=>`<option value="${key}" ${key===panel?'selected':''}>${label}</option>`).join('')}</select></label><nav class="module-nav" aria-label="简历模块">${Object.entries(panels).map(([key,label])=>`<button type="button" data-action="panel" data-id="${key}" aria-current="${key===panel?'true':'false'}">${label}</button>`).join('')}</nav>
     <section class="editing"><h2>${panels[panel]}</h2>${r.hidden.includes(panel)?`<div class="warning">此模块已隐藏。${button('显示模块','reveal',{kind:'text'})}</div>`:''}${content}</section>
-    <section class="preview-panel"><div class="preview-toolbar"><h2>实时预览</h2><div class="actions">${button('－','zoom-out',{kind:'text'})}<button id="zoom-label" data-action="fit" title="恢复适合宽度">100%</button>${button('＋','zoom-in',{kind:'text'})}<span id="page-count"></span></div></div><div id="preview-warnings"></div><div class="preview-scroll" id="editor-preview"></div></section></div>`;
+    <section class="preview-panel"><div class="preview-toolbar"><h2>实时预览</h2><div class="actions"><button class="button text" data-action="fit-sheet" aria-pressed="false">整页</button>${button('－','zoom-out',{kind:'text'})}<button id="zoom-label" data-action="fit" title="恢复适合宽度">100%</button>${button('＋','zoom-in',{kind:'text'})}<span id="page-count"></span></div></div><div id="preview-warnings"></div><div class="preview-scroll" id="editor-preview"></div></section></div>`;
 }

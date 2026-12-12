@@ -10,9 +10,9 @@ function pageHTML(resume, first) {
   const p = resume.profile;
   const {layout,color,size,leading} = resume.style;
   const accent = /^#[\da-f]{6}$/i.test(color) ? color : '#23483d';
-  const contacts = [p.target,p.contact,p.links].filter(Boolean);
+  const contacts = [['target',p.target],['contact',p.contact],['links',p.links]].filter(([,value])=>value?.trim());
   return `<article class="resume-page layout-${['clean','columns','portfolio'].includes(layout)?layout:'clean'}" style="--accent:${accent};--resume-size:${bounded(size,10,22,14)}px;--resume-leading:${bounded(leading,1.15,2.2,1.55)}">
-    <div class="page-body">${first && (p.name || contacts.length) ? `<header class="resume-header" data-section="profile">${p.name ? `<h1>${esc(p.name)}</h1>` : ''}<div class="resume-contacts">${contacts.map(value=>`<p>${esc(value)}</p>`).join('')}</div></header>` : ''}</div></article>`;
+    <div class="page-body">${first && (p.name || contacts.length) ? `<header class="resume-header" data-section="profile">${p.name ? `<h1>${esc(p.name)}</h1>` : ''}<div class="resume-contacts">${contacts.map(([kind,value])=>`<p class="resume-${kind}">${kind==='links' && layout==='portfolio'?'<strong>作品集</strong> ':''}${esc(value)}</p>`).join('')}</div></header>` : ''}</div></article>`;
 }
 function contentBlocks(resume) {
   const p = resume.profile;
@@ -78,7 +78,10 @@ export function paginate(resume) {
         setText(mid);
         if (fits()) low=mid; else high=mid-1;
       }
-      if (!low && !wasEmpty) {
+      // Keep a heading with at least two lines of its paragraph when possible.
+      setText(low);
+      const singleLine=low && paragraph.offsetHeight<=parseFloat(getComputedStyle(paragraph).lineHeight)+1;
+      if ((!low || (next.heading || next.title) && singleLine) && !wasEmpty) {
         node.remove();
         body=appendPage();
         continue;
