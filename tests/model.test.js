@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {changedSections,draft, experience, questions, organize, snapshot, duplicate, restore, importTemplate, readStorage} from '../src/model.js';
+import {row,reachable,contactLabel,changedSections,draft, experience, questions, organize, snapshot, duplicate, restore, importTemplate, readStorage} from '../src/model.js';
 import {esc} from '../src/ui.js';
 
 test('整理仅使用已给事实，未知项可以留空',()=>{
@@ -9,6 +9,31 @@ test('整理仅使用已给事实，未知项可以留空',()=>{
   assert.deepEqual(questions(original).map(([key])=>key),['tools']);
   assert.equal(organize({...experience(),raw:'我负责页面。'}),'我负责页面。');
   assert.equal(organize(experience()),'');
+});
+
+test('旧稿升级保留顺序与联系方式，新增项目和自定义栏目可恢复',()=>{
+  const old=draft('旧稿',{contact:'student@example.com'});
+  delete old.rows;
+  delete old.titles;
+  old.order=['entries','education','summary','internship'];
+  const version=snapshot(old);
+  const {data}=readStorage({getItem:()=>JSON.stringify({schema:1,drafts:[old],library:[],custom:[]})});
+  const r=data.drafts[0];
+  assert.deepEqual(r.order.slice(0,4),old.order);
+  assert.equal(contactLabel(r.profile),'邮箱');
+  r.profile.contact='';
+  assert.equal(reachable(r),false);
+  r.profile.phone='123456';
+  assert.ok(reachable(r));
+  r.profile.phone='';
+  r.rows.contacts.push({...row('contacts'),title:'微信',text:'sample'});
+  assert.ok(reachable(r));
+  r.rows.projects.push({...row('projects'),title:'作品'});
+  r.titles.projects='研究项目';
+  const saved=snapshot(r);
+  r.rows.projects[0].title='修改';
+  assert.equal(restore(r,saved).rows.projects[0].title,'作品');
+  assert.deepEqual(restore(r,version).rows.projects,[]);
 });
 
 test('副本、快照和恢复保留彼此独立的数据',()=>{

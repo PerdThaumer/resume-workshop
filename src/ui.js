@@ -28,3 +28,93 @@ export function downloadBlob(blob, name) {
   link.href=url; link.download=name; link.click();
   setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
+
+// Keep anchored feedback inside the viewport, including near the last editor row.
+function placeNear(box,anchor){
+  const rect=anchor.getBoundingClientRect();
+  const x=rect.left+(rect.width-box.offsetWidth)/2;
+  const below=rect.bottom+9;
+  const y=below+box.offsetHeight<=innerHeight-10?below:rect.top-box.offsetHeight-9;
+  box.style.left=Math.max(10,Math.min(x,innerWidth-box.offsetWidth-10))+'px';
+  box.style.top=Math.max(10,y)+'px';
+}
+
+export function confirmRemoval(anchor,title,accept){
+  const prompt=document.querySelector('#remove-prompt');
+  prompt.querySelector('h2').textContent=title;
+  prompt.returnValue='cancel';
+  const reposition=()=>placeNear(prompt,anchor);
+  window.addEventListener('resize',reposition);
+  const finish=value=>{
+    window.removeEventListener('resize',reposition);
+    prompt.onsubmit=null;
+    prompt.oncancel=null;
+    prompt.close(value);
+    if(!anchor.isConnected)return;
+    if(value==='remove')accept();
+    else anchor.focus({preventScroll:true});
+  };
+  prompt.onsubmit=event=>{event.preventDefault();finish(event.submitter?.value || 'cancel');};
+  prompt.oncancel=event=>{event.preventDefault();finish('cancel');};
+  prompt.onclick=event=>{if(event.target===prompt)finish('cancel');};
+  prompt.showModal();
+  reposition();
+}
+
+export function setupHints(root){
+  const box=document.querySelector('#tool-hint');
+  const labels={
+    'zoom-in':'放大预览，不改变导出字号','zoom-out':'缩小预览，不改变导出字号',
+    fit:'恢复适合宽度',history:'查看或保存版本',undo:'撤销上一步编辑',redo:'重新执行已撤销的编辑',
+    'fit-sheet':'切换整页和适宽预览'
+  };
+  let owner,timer;
+  function hide(){
+    clearTimeout(timer);
+    owner?.removeAttribute('aria-describedby');
+    owner=null;
+    box.hidden=true;
+  }
+  function show(event){
+    const el=event.target.closest('button[data-action]');
+    if(!el || el.disabled || el===owner || !Object.hasOwn(labels,el.dataset.action))return;
+    if(event.type==='pointerover' && event.pointerType==='touch')return;
+    if(event.type==='focusin' && !el.matches(':focus-visible'))return;
+    hide();
+    owner=el;
+    timer=setTimeout(()=>{
+      if(!el.isConnected || document.querySelector('dialog[open]'))return hide();
+      box.textContent=labels[el.dataset.action];
+      el.setAttribute('aria-describedby',box.id);
+      box.hidden=false;
+      placeNear(box,el);
+    },event.type==='focusin'?100:420);
+  }
+  for(const type of ['pointerover','focusin'])root.addEventListener(type,show);
+  for(const type of ['pointerout','focusout'])root.addEventListener(type,event=>{
+    if(owner?.contains(event.target) && !owner.contains(event.relatedTarget))hide();
+  });
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')hide();});
+  document.addEventListener('pointerdown',hide,true);
+  document.addEventListener('scroll',hide,true);
+  window.addEventListener('resize',hide);
+  return hide;
+}
+
+export function watchSections(root){
+  if(!('IntersectionObserver' in window))return ()=>{};
+  const observer=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      if(!entry.isIntersecting)continue;
+      observer.unobserve(entry.target);
+      if(!entry.target.matches(':focus-within'))entry.target.classList.add('section-arrival');
+    }
+  });
+  return ()=>{
+    observer.disconnect();
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    for(const section of root.querySelectorAll('.starters,.template-card,.library-row,.record-list .record')){
+      if(section.getBoundingClientRect().top>=innerHeight)observer.observe(section);
+    }
+  };
+}

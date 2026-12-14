@@ -1,5 +1,5 @@
 import {esc} from './ui.js';
-import {sections} from './model.js';
+import {sections,contactLabel} from './model.js';
 
 const W = 794;
 const H = 1122;
@@ -10,25 +10,33 @@ function pageHTML(resume, first) {
   const p = resume.profile;
   const {layout,color,size,leading} = resume.style;
   const accent = /^#[\da-f]{6}$/i.test(color) ? color : '#23483d';
-  const contacts = [['target',p.target],['contact',p.contact],['links',p.links]].filter(([,value])=>value?.trim());
+  const contacts = [['target',p.target,''],['city',p.city,'城市'],['contact',p.contact,contactLabel(p)],['phone',p.phone,'电话'],
+    ...(resume.rows?.contacts || []).map(item=>['other',item.text,item.title.trim() || '联系方式']),
+    ['links',p.links,'作品集']].filter(([,value])=>value?.trim());
   return `<article class="resume-page layout-${['clean','columns','portfolio'].includes(layout)?layout:'clean'}" style="--accent:${accent};--resume-size:${bounded(size,10,22,14)}px;--resume-leading:${bounded(leading,1.15,2.2,1.55)}">
-    <div class="page-body">${first && (p.name || contacts.length) ? `<header class="resume-header" data-section="profile">${p.name ? `<h1>${esc(p.name)}</h1>` : ''}<div class="resume-contacts">${contacts.map(([kind,value])=>`<p class="resume-${kind}">${kind==='links' && layout==='portfolio'?'<strong>作品集</strong> ':''}${esc(value)}</p>`).join('')}</div></header>` : ''}</div></article>`;
+    <div class="page-body">${first && (p.name || contacts.length) ? `<header class="resume-header" data-section="profile">${p.name ? `<h1>${esc(p.name)}</h1>` : ''}<div class="resume-contacts">${contacts.map(([kind,value,label])=>`<p class="resume-${kind}">${label?`<strong>${esc(label)}</strong> `:''}${esc(value)}</p>`).join('')}</div></header>` : ''}</div></article>`;
 }
 function contentBlocks(resume) {
   const p = resume.profile;
   const content = {
-    education:[{title:p.school,text:[p.major,p.grade].filter(Boolean).join('　')}],
+    education:[{title:p.school,date:p.grade,role:[p.major,p.degree].filter(Boolean).join(' · '),
+      text:[[p.gpa?.trim() && '绩点 '+p.gpa,p.rank?.trim() && '专业排名 '+p.rank].filter(Boolean).join('　'),p.courses?.trim() && '主修课程　'+p.courses].filter(Boolean).join('\n')}],
     entries:resume.entries, internship:[{text:resume.internship}], summary:[{text:resume.summary}]
   };
   return resume.order.filter(key=>!resume.hidden.includes(key)).flatMap(key=>
-    (content[key] || []).filter(item=>item.title?.trim() || item.text?.trim()).map((item,i)=>({key, id:item.id, heading:i===0?sections[key]:'', title:item.title, text:item.text})));
+    [...(content[key] || []),...(resume.rows?.[key] || [])]
+      .filter(item=>[item.title,item.role,item.text,item.link,item.date].some(v=>v?.trim()))
+      .map((item,i)=>({...item,key,heading:i===0?(resume.titles?.[key]?.trim() || sections[key]):''})));
 }
-function blockShell({key,id,heading,title}) {
+function blockShell({key,id,heading,title,role,date,link}) {
   const element = document.createElement('div');
   element.className='resume-block';
   element.dataset.section=key;
   if(id)element.dataset.entry=id;
-  element.innerHTML=`${heading ? `<h2>${esc(heading)}</h2>` : ''}${title?.trim() ? `<h3>${esc(title)}</h3>` : ''}<p></p>`;
+  element.innerHTML=`${heading ? `<h2>${esc(heading)}</h2>` : ''}
+    ${title?.trim() || date?.trim() ? `<h3><span>${esc(title)}</span>${date?.trim()?`<span class="item-date">${esc(date)}</span>`:''}</h3>` : ''}
+    ${role?.trim()?`<div class="item-role">${esc(role)}</div>`:''}
+    ${link?.trim()?`<div class="item-link">${esc(link)}</div>`:''}<p></p>`;
   return element;
 }
 function shapeNode(shape) {
@@ -59,7 +67,7 @@ export function paginate(resume) {
     return pages.lastElementChild.firstElementChild;
   };
   let body=appendPage();
-  const fits=()=>body.scrollHeight <= body.clientHeight+1;
+  const fits=()=>body.scrollHeight <= body.clientHeight+1 && body.scrollWidth<=body.clientWidth+1;
   if (!fits()) warnings.add('首页资料过长，请缩短后再导出。');
   for (const block of contentBlocks(resume)) {
     let chars=Array.from(block.text || '');
@@ -94,7 +102,7 @@ export function paginate(resume) {
       }
       setText(low);
       chars=chars.slice(low);
-      next={...block,heading:'',title:''};
+      next={key:block.key,id:block.id};
       body=appendPage();
     } while (true);
   }
@@ -107,7 +115,7 @@ export function paginate(resume) {
     const node=shapeNode(shape);
     page.append(node);
     const area=node.getBoundingClientRect();
-    if ([...page.querySelectorAll('.page-body h1,.page-body h2,.page-body h3,.page-body p:not([hidden])')].some(el=>{
+    if ([...page.querySelectorAll('.page-body h1,.page-body h2,.page-body h3,.item-role,.item-link,.page-body p:not([hidden])')].some(el=>{
       const range=document.createRange();
       range.selectNodeContents(el);
       return [...range.getClientRects()].some(rect=>intersects(area,rect));

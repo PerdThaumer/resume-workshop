@@ -1,4 +1,4 @@
-import {examples, fields, types, sections, dateLabel} from './model.js';
+import {examples, fields, types, groups, reachable, sections, dateLabel} from './model.js';
 import {icon, button, input, esc} from './ui.js';
 
 export const tabs={home:['我的简历','home'],library:['经历资料','folder'],templates:['模板中心','grid']};
@@ -50,6 +50,20 @@ function showcase(templates){
       ${templates.map((t,i)=>`<button data-action="sample-layout" data-id="${t.id}" aria-pressed="${i===0}">${t.name}</button>`).join('')}
     </div></div>`;
 }
+export function blankOutline(){
+  return `<span class="blank-outline"><strong>姓名</strong><span>求职方向 · 联系方式</span><b>教育背景</b><span>学校与专业</span><b>校园经历</b><span>项目名称与个人分工</span></span>`;
+}
+function draftShortcuts(draft){
+  const {profile,entries}=draft;
+  const rows=[
+    ['profile','基本资料',[profile.name.trim(),reachable(draft),profile.target.trim()].filter(Boolean).length+' / 3 项'],
+    ['education','教育背景',profile.school.trim() || '填写学校'],
+    ['entries','校园经历',entries.some(e=>!e.confirmed)?'有待核对的经历':entries.length?entries.length+' 段':'添加经历'],
+    ['layout','版式设置',draft.style.name]
+  ];
+  return `<section class="draft-shortcuts"><h2>快速编辑</h2>${rows.map(([panel,title,detail])=>
+    `<button data-action="open-section" data-id="${panel}"><strong>${title}</strong><span>${esc(detail)}</span>${icon('arrow',16)}</button>`).join('')}</section>`;
+}
 export function home(data,templates,filter) {
   const returning=data.drafts.length>0;
   const latest=data.drafts.filter(r=>!r.archived).sort((a,b)=>b.updated.localeCompare(a.updated))[0];
@@ -60,12 +74,12 @@ export function home(data,templates,filter) {
     <p>${data.wizard?'已填写到「'+stepNames[data.wizard.step]+'」，可以从这里继续。':'写下你做过的事，<wbr>整理成一份可编辑的简历。'}</p>
     <div class="actions">${create}${blank}</div></div>
     ${showcase(templates.slice(0,3))}</section>`;
-  const recent=latest?`<section class="recent-feature"><div class="recent-copy">
+  const recent=latest?`<div class="resume-overview"><section class="recent-feature"><div class="recent-copy">
     <p>上次编辑于 <time datetime="${esc(latest.updated)}">${dateLabel(latest.updated)}</time></p>
     <h1>${esc(latest.name.trim() || '未命名简历')}</h1>
-    <div class="recent-meta">${esc(latest.style.name)}<span>·</span>${latest.entries.length} 段校园经历</div>
+    <div class="recent-meta">${esc(latest.style.name)}<span>·</span>${esc(latest.profile.target.trim() || (latest.rows.projects.length?latest.rows.projects.length+' 个项目':latest.entries.length+' 段校园经历'))}</div>
     ${button('继续编辑','open',{id:latest.id,kind:'primary',symbol:'arrow'})}
-    </div><button class="recent-paper" data-action="open" data-id="${esc(latest.id)}" aria-label="继续编辑最近的简历"><span class="recent-sheet" aria-hidden="true"></span></button></section>`:'';
+    </div><button class="recent-paper" data-action="open" data-id="${esc(latest.id)}" aria-label="继续编辑最近的简历"><span class="recent-sheet" aria-hidden="true"></span></button></section>${draftShortcuts(latest)}</div>`:'';
   const records=`<section class="drafts">${recent}<div class="collection-heading section-head"><h2>我的简历</h2>
     <div class="actions">${blank}${create}</div></div>
     <div class="draft-tools">
@@ -88,7 +102,13 @@ function draftPicker(drafts,selected){
 export function templateCenter(templates,drafts,selected) {
   return `<div class="standard templates"><div class="section-head page-heading"><div><h1>模板中心</h1><p>用同一份内容比较版式和页数。</p></div>${button('上传模板或参考','import-template',{kind:'outline',symbol:'upload'})}</div>
     ${draftPicker(drafts,selected)}
-    <div class="template-grid">${templates.map(templateCard).join('')}</div></div>`;
+    <div class="template-grid">${templates.map(templateCard).join('')}</div>
+    <section class="layout-guide"><h2>哪种版式适合你？</h2>
+      <div>${templates.slice(0,3).map((t,i)=>`<button data-action="template-preview" data-id="${esc(t.id)}">
+        <strong>${['经历较多','想突出求职方向','有作品集'][i]}</strong>
+        <span>${['单栏给长段落留出整行宽度，适合写清项目过程。','首页左栏放求职方向和联系方式，续页留给正文。','作品链接单独放在页首，便于读者找到项目。'][i]}</span>
+        <b>查看${esc(t.name)} ${icon('arrow',16)}</b></button>`).join('')}</div>
+    </section></div>`;
 }
 export function templateToolbar(templates,selected,imported){
   return `<div class="template-toolbar">
@@ -107,6 +127,24 @@ const categoryHints={
 };
 function categoryArt(type){
   return `<span class="category-art" data-category="${esc(type)}" aria-hidden="true"></span>`;
+}
+const rewrites={
+  course:'负责校园二手交易原型的用户访谈和页面设计，围绕闲置物品的发布流程制作交互原型。',
+  club:'撰写社团招新推文，整理报名名单，协同社团成员完成新生现场签到。',
+  contest:'负责建模竞赛中的数据清洗，整理缺失值和重复记录，用图表展示模型结果。',
+  personal:'开发个人记账网页，设计收支录入和分类统计页面，按类别汇总支出。'
+};
+export function writingPair(type){
+  return `<div><h3>经历原话</h3><p>${esc(examples[type])}</p></div>
+    ${icon('arrow',24)}
+    <div><h3>补充细节后的示例</h3><p>${esc(rewrites[type])}</p>
+    ${button('记录我的'+types[type],'write-own',{id:type,kind:'text',symbol:'pencil'})}</div>`;
+}
+function writingGuide(){
+  return `<section class="writing-guide"><div class="section-head"><h2>经历可以怎么写？</h2>
+    <div class="example-switch" role="group" aria-label="选择写作示例">${Object.entries(types).map(([type,name])=>
+      `<button data-action="writing-example" data-id="${type}" aria-pressed="${type==='course'}">${name}</button>`).join('')}</div></div>
+    <div class="writing-pair" aria-live="polite">${writingPair('course')}</div></section>`;
 }
 function libraryStarters(){
   return `<section class="library-start"><h2>选择一类经历开始记录</h2>${categoryGrid('library-new')}</section>`;
@@ -135,7 +173,7 @@ export function libraryView(items,drafts,filter) {
   ${items.length?`<div class="library-workspace"><nav class="library-index" aria-label="按经历类别筛选">${Object.entries({'':'全部经历',...types}).map(([key,label])=>
     `<button data-action="library-type" data-id="${key}" aria-pressed="${filter.type===key}"><span>${label}</span><small>${key?items.filter(item=>item.type===key).length:items.length}</small></button>`).join('')}</nav>
     <div class="library-results"><input type="search" id="library-search" aria-label="搜索经历资料" placeholder="搜索经历、分工或工具" value="${esc(filter.query)}"><div id="library-list" aria-live="polite">${libraryRows(items,drafts,filter)}</div></div></div>`:
-    libraryStarters()}</div>`;
+    libraryStarters()}${items.length<4?writingGuide():''}</div>`;
 }
 const titleExamples={course:'校园二手交易原型',club:'社团招新',contest:'建模竞赛',personal:'记账网页'};
 export function experienceFields(item,prefix,all=false) {
@@ -161,9 +199,9 @@ export function wizardView(w,hasLibrary) {
   const headings=['填写基本资料','记录校园经历','补充经历细节','核对整理结果'];
   const help=['本页都可以稍后填写。下载前需要姓名和联系方式。','先写一段就够。说说你们做了什么、你负责哪部分。','只补充你记得的细节，留空即可跳过。','对照原话检查每段文字。暂不使用的经历会保存在资料库。'];
   let content;
-  if (w.step===0) content=`<div class="form-grid">${['name','contact','school','target'].map(key=>input(fields[key],'p:'+key,w.profile[key],{placeholder:{contact:'邮箱或手机号',target:'例如 产品实习'}[key]})).join('')}</div>
-    <details class="optional-profile" ${w.profile.major||w.profile.grade||w.profile.links?'open':''}><summary>专业、毕业时间与作品链接</summary>
-    <div class="form-grid">${['major','grade','links'].map(key=>input(fields[key],'p:'+key,w.profile[key])).join('')}</div></details>`;
+  if (w.step===0) content=`<div class="form-grid">${['name','contact','school','target','phone','city'].map(key=>input(fields[key],'p:'+key,w.profile[key],{placeholder:{contact:'邮箱或其他账号',target:'例如 产品实习'}[key]})).join('')}</div>
+    <details class="optional-profile" ${w.profile.major||w.profile.grade||w.profile.links?'open':''}><summary>专业、成绩、主修课程与作品链接</summary>
+    <div class="form-grid">${['major','degree','grade','gpa','rank','courses','links'].map(key=>input(fields[key],'p:'+key,w.profile[key])).join('')}</div></details>`;
   if (w.step===1) content=w.entries.map((e,i)=>`<section class="editor-group">${w.entries.length>1?`<div class="section-head"><h2>经历 ${i+1}</h2>${button('移除','wizard-remove',{id:e.id,kind:'text'})}</div>`:''}${experienceFields(e,'w:'+e.id+':')}</section>`).join('')+
     `<div class="actions wrap">${button('再加一段经历','wizard-add',{kind:'outline',symbol:'plus'})}${hasLibrary?button('从资料库选','reuse',{kind:'text'}):''}${w.removed?.length?button('撤销移除','wizard-restore',{kind:'text',symbol:'undo'}):''}</div>`;
   if (w.step===2) content=w.entries.filter(e=>e.raw.trim()).map(e=>`<section class="editor-group"><h2>${esc(e.title || types[e.type])}</h2><p class="raw-text">${esc(e.raw)}</p>${(w.prompts[e.id] || []).map(([key,label])=>input(label,'w:'+e.id+':'+key,e[key],{max:800})).join('') || '<p>已有足够信息，可以继续核对。</p>'}</section>`).join('');
@@ -182,13 +220,28 @@ export function wizardView(w,hasLibrary) {
 }
 export const panels={profile:'基本资料',...sections,layout:'版式设置',shapes:'绘图工具'};
 export const shapeTypes={text:'文本框',rect:'矩形',line:'线条',image:'图片'};
-function profileLabel(key,profile){
-  return fields[key]+(['name','contact'].includes(key)&&!profile[key].trim()?'（下载前填写）':'');
+const addLabels={contacts:'联系方式',education:'教育经历',internship:'实习',projects:'项目',awards:'奖项',skills:'技能或特长',certificates:'语言或证书',custom:'条目'};
+function rowsEditor(r,key){
+  const items=r.rows[key];
+  const fields=Object.entries(groups[key]);
+  const example={contacts:'如 微信、GitHub',projects:'如 校园二手交易平台',skills:'如 数据分析',awards:'如 国家奖学金'};
+  return items.map((item,i)=>`<section class="editor-group" data-entry="${esc(item.id)}">
+    <div class="section-head"><h3>${addLabels[key]} ${i+1}</h3><div class="actions">
+      ${items.length>1?button('上移','row-up',{id:item.id,kind:'text',disabled:!i})+button('下移','row-down',{id:item.id,kind:'text',disabled:i===items.length-1}):''}
+      ${button('移除','row-remove',{id:item.id,kind:'text'})}</div></div>
+    ${fields.map(([field,label])=>input(label,'row:'+esc(item.id)+':'+field,item[field],{
+      area:field==='text'&&key!=='contacts',placeholder:field==='title'?example[key]:field==='date'?'2025.09 – 2026.06':''
+    })).join('')}</section>`).join('')+
+    (!items.length&&key!=='contacts'&&key!=='education'?'<p class="muted">可分别填写'+fields.map(([,label])=>label).join('、')+'，留空的内容会自动省略。</p>':'')+
+    button('添加'+addLabels[key],'row-add',{id:key,kind:'outline',symbol:'plus'});
 }
-export function updateRequiredFields(container,profile){
+function profileLabel(key,r){
+  return fields[key]+((key==='name'&&!r.profile.name.trim()||key==='contact'&&!reachable(r))?'（下载前填写）':'');
+}
+export function updateRequiredFields(container,r){
   for(const key of ['name','contact']){
     const label=container.querySelector('[data-bind="ep:'+key+'"]')?.closest('label').querySelector('span');
-    if(label)label.textContent=profileLabel(key,profile);
+    if(label)label.textContent=profileLabel(key,r);
   }
 }
 const swatches={'钴蓝':'#164b93','海蓝':'#284657','陶土':'#9b4428','松绿':'#23483d','石墨':'#30343b','靛青':'#414776','酒红':'#803746'};
@@ -200,19 +253,27 @@ function colorChoices(color){
 export function editorView(r,panel,undo,allTemplates,redo) {
   let content;
   if (panel==='profile') content=input('简历名称','draft:name',r.name)+
-    ['name','contact','target','links'].map(key=>input(profileLabel(key,r.profile),'ep:'+key,r.profile[key],{
-      placeholder:{contact:'邮箱或手机号',target:'例如 产品实习',links:'作品集或项目网址'}[key]
-    })).join('')+
+    '<div class="form-grid">'+['name','target','city','links'].map(key=>input(profileLabel(key,r),'ep:'+key,r.profile[key])).join('')+'</div>'+
+    '<h3>联系方式</h3><div class="form-grid">'+input('主要联系类型','ep:contactType',r.profile.contactType,{options:{'':'自动识别','邮箱':'邮箱','电话':'电话','微信':'微信','QQ':'QQ'}})+
+    input('电话','ep:phone',r.profile.phone)+ '</div>'+input(profileLabel('contact',r),'ep:contact',r.profile.contact,{placeholder:'邮箱或其他账号'})+
+    rowsEditor(r,'contacts')+
     `<div class="education-link"><div><h3>教育背景</h3><p>${esc([r.profile.school,r.profile.major,r.profile.grade].filter(Boolean).join(' · ') || '学校、专业和毕业时间')}</p></div>${button('编辑','panel',{id:'education',symbol:'pencil',kind:'text'})}</div>`;
   if (panel==='entries') content=r.entries.map((e,i)=>`<section class="editor-group" data-entry="${esc(e.id)}"><div class="section-head"><h3>经历 ${i+1}</h3><div class="actions">${button('上移','entry-up',{id:e.id,kind:'text',disabled:i===0})}${button('下移','entry-down',{id:e.id,kind:'text',disabled:i===r.entries.length-1})}${button('移除','entry-remove',{id:e.id,kind:'text'})}</div></div>
     ${input('经历名称','entry:'+e.id+':title',e.title)}${input('简历正文','entry:'+e.id+':text',e.text,{area:true})}
     ${e.raw?`<details><summary>查看原话</summary><p class="raw-text">${esc(e.raw)}</p></details>`:''}
     ${!e.confirmed?button('确认此段内容','entry-confirm',{id:e.id,kind:'outline'}):''}</section>`).join('')+`<div class="actions">${button('添加条目','entry-add',{kind:'outline',symbol:'plus'})}${button('从资料库选','reuse',{kind:'text'})}</div>`;
-  if (panel==='education') content=['school','major','grade'].map(key=>input(fields[key],'ep:'+key,r.profile[key])).join('');
-  if (panel==='internship' || panel==='summary') content=input(panel==='internship'?'单位、岗位与工作内容':'个人简介','draft:'+panel,r[panel],{area:true,placeholder:panel==='internship'?'按时间写下实习单位、个人职责和实际成果。':'用两三句话介绍求职方向，以及能说明你适合这个岗位的项目。'})+'<p class="muted">留空时，简历中会自动隐藏这一栏。</p>';
+  if (panel==='education') content=input('学校','ep:school',r.profile.school)+'<div class="form-grid">'+
+    ['major','degree','gpa','rank'].map(key=>input(fields[key],'ep:'+key,r.profile[key],{placeholder:{gpa:'3.8 / 4.0',rank:'5 / 120'}[key]})).join('')+'</div>'+
+    input(fields.grade,'ep:grade',r.profile.grade)+input('主修课程','ep:courses',r.profile.courses,{area:true,rows:2})+rowsEditor(r,panel);
+  if (panel==='summary') content=input('个人简介','draft:summary',r.summary,{area:true,placeholder:'用两三句话介绍求职方向和相关经验。'});
+  if (groups[panel] && panel!=='education') content=(panel==='internship'&&r.internship?input('已有实习描述','draft:internship',r.internship,{area:true}):'')+rowsEditor(r,panel);
+  if (sections[panel]) {
+    const rename=input('简历中的栏目名称','title:'+panel,r.titles[panel],{placeholder:sections[panel],max:32});
+    content=panel==='custom'?rename+content:content+'<details class="optional-profile"><summary>更改栏目名称</summary>'+rename+'</details>';
+  }
   if (panel==='layout') content=`${input('模板','template',r.template,{options:Object.fromEntries(allTemplates.map(t=>[t.id,t.name]))})}<div class="form-grid">
     ${input('正文字号','style:size',r.style.size,{type:'number',min:10,max:22})}${input('行距倍数','style:leading',r.style.leading,{type:'number',min:1.15,max:2.2,step:0.05})}</div>${colorChoices(r.style.color)}
-    <h3>模块顺序与可见性</h3>${r.order.map((key,i)=>`<div class="module-row"><label><input type="checkbox" data-bind="visible:${key}" ${r.hidden.includes(key)?'':'checked'}>${sections[key]}</label><div class="actions">${button('上移','section-up',{id:key,kind:'text',disabled:!i})}${button('下移','section-down',{id:key,kind:'text',disabled:i===r.order.length-1})}</div></div>`).join('')}`;
+    <h3>模块顺序与可见性</h3>${r.order.map((key,i)=>`<div class="module-row"><label><input type="checkbox" data-bind="visible:${key}" ${r.hidden.includes(key)?'':'checked'}>${esc(r.titles[key]?.trim() || sections[key])}</label><div class="actions">${button('上移','section-up',{id:key,kind:'text',disabled:!i})}${button('下移','section-down',{id:key,kind:'text',disabled:i===r.order.length-1})}</div></div>`).join('')}`;
   if (panel==='shapes') content=`<div class="shape-tools">${Object.entries(shapeTypes).map(([key,label])=>button(label,'shape-add',{id:key,kind:'outline',symbol:'plus'})).join('')}</div><p class="muted">可拖动预览中的图形，也可在下方输入位置和尺寸。</p>${r.shapes.map((s,i)=>`<details class="shape-detail" id="shape-${s.id}"><summary>图形 ${i+1} · ${shapeTypes[s.type]}</summary><div class="form-grid">${Object.entries({page:['页码',1,200],x:['横向位置',-794,1588],y:['纵向位置',-1122,2244],w:['宽度',1,794],h:['高度',1,1122]}).map(([key,[label,min,max]])=>input(label,'shape:'+s.id+':'+key,s[key],{type:'number',min,max})).join('')}</div>
     ${s.type==='text'?input('文字','shape:'+s.id+':text',s.text,{area:true,max:1000}):''}<div class="actions wrap">${[['left','左对齐'],['center','水平居中'],['right','右对齐'],['down','下移一层'],['up','上移一层'],['remove','移除']].map(([key,label])=>button(label,'shape-'+key,{id:s.id,kind:'text'})).join('')}</div></details>`).join('')}`;
   return `<div class="editor-heading"><div><a class="text-link" href="#home">${icon('back',16)}我的简历</a><h1 id="draft-heading">${esc(r.name || '未命名简历')}</h1></div>

@@ -11,6 +11,17 @@
   <div id="app"></div>
   <div id="notice" role="status" aria-live="polite" hidden></div>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <dialog id="remove-prompt" aria-labelledby="remove-title" aria-describedby="remove-detail">
+    <form method="dialog">
+      <h2 id="remove-title"></h2>
+      <p id="remove-detail">移除后可在编辑器中撤销。</p>
+      <div class="actions">
+        <button class="button outline" value="cancel" autofocus>取消</button>
+        <button class="button" value="remove">移除</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="tool-hint" role="tooltip" hidden></div>
   <script type="module" src="/src/app.js"></script>
 </body>
 </html>

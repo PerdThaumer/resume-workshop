@@ -1,11 +1,13 @@
 import * as model from './model.js';
 import * as view from './views.js';
-import {icon,esc,button,input,downloadBlob} from './ui.js';
+import {icon,esc,button,input,downloadBlob,setupHints,watchSections,confirmRemoval} from './ui.js';
 import {paginate,showPages,imageData} from './preview.js';
 
 const root=document.querySelector('#app');
 const dialog=document.querySelector('#dialog');
 const notice=document.querySelector('#notice');
+const hideHint=setupHints(root);
+const observeSections=watchSections(root);
 const storageKey='resume-workshop-v1';
 const loaded=model.readStorage({getItem:key=>window.localStorage.getItem(key)});
 let revision=loaded.data.revision;
@@ -18,7 +20,7 @@ const filter={query:'',archived:false,sort:'recent'};
 const libraryFilter={type:'',query:''};
 let templateSource='', comparison;
 const selectedDraft=()=>page==='templates'?data.drafts.find(r=>r.id===templateSource && !r.archived):undefined;
-let previewPosition=0, fitSheet=false;
+let previewPosition=0, fitSheet=false, requestedPanel='';
 let compactPane='edit';
 let lastEdit='';
 let page='home', activeId='', panel='profile', zoom=1, downloadZoom=1;
@@ -29,7 +31,15 @@ const current=()=>data.drafts.find(r=>r.id===activeId);
 const allTemplates=()=>[...model.templates,...data.custom];
 const w=()=>data.wizard;
 
-function notify(message, error=false) {
+function expireNotice(delay){
+  clearTimeout(noticeTimer);
+  noticeTimer=setTimeout(()=>{
+    if(!notice.matches(':hover,:focus-within'))notice.hidden=true;
+  },delay);
+}
+notice.addEventListener('pointerleave',()=>expireNotice(3500));
+notice.addEventListener('focusout',()=>expireNotice(3500));
+function notify(message, error=false,undoAction=null) {
   clearTimeout(noticeTimer);
   if (dialog.open && error) {
     dialog.querySelector('.dialog-feedback')?.remove();
@@ -42,8 +52,13 @@ function notify(message, error=false) {
   }
   notice.hidden=false;
   notice.className=error?'notice-error':'';
-  notice.textContent=message;
-  noticeTimer=setTimeout(()=>notice.hidden=true,error?7000:3500);
+  notice.innerHTML=`<span>${esc(message)}</span>${undoAction?'<button type="button" class="notice-undo">撤销</button>':''}<button class="notice-close" aria-label="关闭提示">${icon('close',16)}</button>`;
+  notice.querySelector('.notice-close').onclick=()=>{notice.hidden=true;};
+  if(undoAction)notice.querySelector('.notice-undo').onclick=()=>{
+    notice.hidden=true;
+    undoAction();
+  };
+  expireNotice(undoAction?9000:error?7000:3500);
 }
 function showSaveError(message){
   saveError=message;
@@ -103,6 +118,8 @@ function route() {
     page='editor'; activeId=id;
     if (previous!==id) {previewPosition=0;panel='profile'; fitSheet=false;zoom=1;compactPane='edit';}
   }
+  if(page==='editor' && requestedPanel){panel=requestedPanel;compactPane='edit';}
+  requestedPanel='';
   if(page==='templates')templateSource=oldPage==='editor'?activeId:'';
   window.scrollTo(0,0);
   render();
@@ -135,6 +152,8 @@ function reveal(element){
     {id:'reveal',duration:210,easing:'cubic-bezier(.2,.75,.25,1)'});
 }
 function render(openShape='') {
+  hideHint();
+  document.querySelector('#remove-prompt[open]')?.dispatchEvent(new Event('cancel'));
   sheetObserver.disconnect();
   lastEdit='';
   const previousScroll=root.querySelector('.editing')?.scrollTop || 0;
@@ -150,6 +169,10 @@ function render(openShape='') {
     editor:()=>view.editorView(current(),panel,undo.get(activeId)?.length,allTemplates(),redo.get(activeId)?.length)
   };
   root.innerHTML=view.shell(page,pages[page]());
+  root.querySelector('#zoom-label')?.removeAttribute('title');
+  root.querySelector('[data-action=zoom-in]')?.setAttribute('aria-label','放大预览');
+  root.querySelector('[data-action=zoom-out]')?.setAttribute('aria-label','缩小预览');
+  observeSections();
   if(page==='templates' || root.querySelector('.paper-deck')){
     paintTemplates();
   }
@@ -160,7 +183,10 @@ function render(openShape='') {
     const sheet=recent.querySelector('.recent-sheet');
     const first=paginate(resume).pages.firstElementChild;
     sheet.append(first);
-    if(!first.querySelector('.resume-header,.resume-block,.resume-shape'))sheet.classList.add('sheet-blank');
+    if(!first.querySelector('.resume-header,.resume-block,.resume-shape')){
+      sheet.classList.add('sheet-blank');
+      sheet.innerHTML=view.blankOutline();
+    }
   }
   if (page==='editor') {
     setCompactPane(compactPane);
@@ -266,6 +292,7 @@ root.addEventListener('change',event=>{
   if(target)container.scrollTop+=target.getBoundingClientRect().top-container.getBoundingClientRect().top-12;
 });
 function openDialog(title,content,wide=false) {
+  hideHint();
   notice.hidden=true;
   const replacing=dialog.open;
   if (!dialog.open) modalFocus=document.activeElement;
@@ -309,6 +336,10 @@ function moveEditorRow(kind,id,direction){
     [control.dataset.id,control.closest('.module-row,.editor-group').getBoundingClientRect().top]));
   edit(resume=>{
     if(kind==='entry')reorder(resume.entries,resume.entries.findIndex(entry=>entry.id===id),direction);
+    else if(kind==='row'){
+      const items=resume.rows[panel==='profile'?'contacts':panel];
+      reorder(items,items.findIndex(item=>item.id===id),direction);
+    }
     else reorder(resume.order,resume.order.indexOf(id),direction);
   });
   for(const control of root.querySelectorAll(selector)){
@@ -434,12 +465,13 @@ const sheetObserver=new ResizeObserver(entries=>{
   }
 });
 function sampleResume(){
-  const sample=model.draft('示例',{...model.emptyProfile(),name:'林知夏',school:'示例大学',major:'数字媒体设计',grade:'本科',target:'产品设计实习生',contact:'contact@example.com',links:'portfolio.example.com'},[
-    {title:'校园二手交易小程序',text:'整理访谈记录，梳理闲置物品发布流程。设计商品详情页与交易页面，完成交互原型。'},
+  const sample=model.draft('示例',{...model.emptyProfile(),name:'林知夏',school:'示例大学',major:'数字媒体设计',grade:'2023.09 – 2027.06',degree:'本科',gpa:'3.8 / 4.0',rank:'5 / 96',courses:'交互设计、用户研究、信息可视化',target:'产品设计实习生',contact:'contact@example.com',links:'portfolio.example.com'},[
     {title:'校设计协会 · 视觉设计组',text:'参与招新活动的视觉设计，整理报名流程，为社团制作招新海报、报名指南和现场指引。'},
-    {title:'课程项目 · 图书馆座位预约',text:'观察同学查找空位和签到的过程，绘制用户流程图。根据试用反馈调整楼层筛选与取消预约的入口。'}
   ]);
-  sample.internship='校园服务中心 · 产品设计助理\n整理新生在报到期间的常见问题，按办理地点和截止时间重排入学清单。用 Figma 制作手机端原型，邀请同学试用，记录他们在哪一步需要帮助。';
+  sample.rows.internship.push({...model.row('internship'),title:'校园服务中心',role:'产品设计助理',date:'2026.03 – 2026.06',text:'按办理地点和截止时间重排入学清单，用 Figma 制作手机端原型，邀请新生试用。'});
+  sample.rows.projects.push({...model.row('projects'),title:'校园二手交易小程序',role:'交互设计',date:'2025.09 – 2025.12',text:'整理访谈记录，梳理闲置物品发布流程。设计商品详情页与交易页面，完成交互原型。'});
+  sample.rows.awards.push({...model.row('awards'),title:'校级优秀学生一等奖学金',date:'2025.10'});
+  sample.rows.skills.push({...model.row('skills'),title:'原型与视觉设计',text:'使用 Figma 搭建组件库，使用 Illustrator 制作活动视觉素材。'});
   sample.summary='关注校园公共服务与日常使用体验，习惯通过访谈和原型测试发现问题。希望在产品设计岗位参与从需求梳理到交互验证的过程。';
   return sample;
 }
@@ -507,7 +539,7 @@ function showDownload(reset=true) {
     const name=(resume.name.trim()||'未命名简历').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[ .]+$/,'') || '简历';
     const blocking=[
       ...(!resume.profile.name.trim()?['请填写姓名。']:[]),
-      ...(!resume.profile.contact.trim()?['请填写联系方式。']:[]),
+      ...(!model.reachable(resume)?['请填写联系方式。']:[]),
       ...(resume.entries.some(e=>!e.confirmed)?['请先核对未确认的经历。']:[]),
       ...layout.warnings.filter(msg=>!msg.includes('可能遮挡正文'))
     ];
@@ -517,7 +549,7 @@ function showDownload(reset=true) {
   const issues=[];
   const {profile,entries}=current();
   if(!profile.name.trim())issues.push(['name','填写姓名']);
-  if(!profile.contact.trim())issues.push(['contact','填写联系方式']);
+  if(!model.reachable(current()))issues.push(['contact','填写联系方式']);
   if(entries.some(e=>!e.confirmed))issues.push(['entries','核对经历']);
   if(layout.warnings.some(msg=>msg.includes('图形')))issues.push(['shapes','调整图形']);
   const warnings=[...blocking,...layout.warnings.filter(msg=>msg.includes('可能遮挡正文'))];
@@ -623,13 +655,15 @@ function changeHistory(source,destination){
   }
 }
 
-function archiveDraft(id,archived){
+function archiveDraft(id,archived,undoing=false){
   const r=data.drafts.find(draft=>draft.id===id);
   r.archived=archived;
   if(archived && activeId===id)activeId='';
   save();
   render();
-  if(!saveError)notify(archived?'已移至归档，可在“已归档”中恢复。':'已恢复到全部简历。');
+  if(!saveError)notify(archived?'简历已归档':'已恢复到全部简历',false,
+    undoing?null:()=>archiveDraft(id,!archived,true));
+  root.querySelector('.filter-tab[aria-pressed=true]')?.focus({preventScroll:true});
 }
 
 function focusPanel(key,selector){
@@ -724,6 +758,10 @@ const actions={
   'start-type'(id){startWizard(id);},
   blank(){addResume(model.draft());},
   open(id){openResume(data.drafts.find(r=>r.id===id));},
+  'open-section'(key){
+    requestedPanel=key;
+    actions.open(root.querySelector('.recent-paper').dataset.id);
+  },
   copy(id){
     const r=data.drafts.find(item=>item.id===id);
     openDialog('复制简历',`${input('副本名称','copy-name',r.name+'（副本）')}${button('创建副本','copy-confirm',{id,kind:'primary'})}`);
@@ -808,6 +846,13 @@ const actions={
     }
   },
   'library-new'(type){showLibraryForm(model.experience(type || libraryFilter.type || 'course'));},
+  'writing-example'(type){
+    const pair=root.querySelector('.writing-pair');
+    root.querySelectorAll('.example-switch button').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.id===type)));
+    pair.innerHTML=view.writingPair(type);
+    reveal(pair);
+  },
+  'write-own'(type){actions['library-new'](type);},
   'library-edit'(id){showLibraryForm(data.library.find(e=>e.id===id));},
   'library-save'(){
     if (!libraryDraft.raw.trim()) {notify('请填写经历描述。',true);return;}
@@ -894,6 +939,17 @@ const actions={
   },
   'entry-up'(id){moveEditorRow('entry',id,-1);},
   'entry-down'(id){moveEditorRow('entry',id,1);},
+  'row-add'(key){
+    const item=model.row(key);
+    edit(r=>r.rows[key].push(item));
+    root.querySelector('[data-bind="row:'+item.id+':title"]')?.focus();
+  },
+  'row-up'(id){moveEditorRow('row',id,-1);},
+  'row-down'(id){moveEditorRow('row',id,1);},
+  'row-remove'(id){
+    const key=panel==='profile'?'contacts':panel;
+    edit(r=>r.rows[key]=r.rows[key].filter(item=>item.id!==id));
+  },
   'entry-remove'(id){edit(r=>r.entries=r.entries.filter(e=>e.id!==id));},
   'entry-confirm'(id){edit(r=>r.entries.find(e=>e.id===id).confirmed=true);},
   'section-up'(id){moveEditorRow('section',id,-1);},
@@ -940,13 +996,21 @@ const actions={
 document.addEventListener('click',event=>{
   const action=event.target.closest('[data-action]');
   if(action && !action.disabled) {
-    if(action.dataset.action==='download')showDownload();
+    const kind=action.dataset.action;
+    if(kind==='row-remove' || kind==='entry-remove' || kind==='shape-remove'){
+      const label=kind==='row-remove'?'移除这条记录？':kind==='entry-remove'?'从这份简历移除此经历？':'移除此图形？';
+      confirmRemoval(action,label,()=>{
+        actions[kind](action.dataset.id);
+        root.querySelector('[data-action=undo]')?.focus({preventScroll:true});
+      });
+    }
+    else if(kind==='download')showDownload();
     else actions[action.dataset.action]?.(action.dataset.id);
     return;
   }
   const block=event.target.closest('#editor-preview [data-section]');
   if(block){
-    const selector=block.dataset.entry?'[data-entry="'+block.dataset.entry+'"] textarea':'.editing input,.editing textarea';
+    const selector=block.dataset.entry?'.editing [data-entry="'+CSS.escape(block.dataset.entry)+'"] '+(block.dataset.section==='entries'?'textarea':':is(input,textarea)'):'.editing input,.editing textarea';
     focusPanel(block.dataset.section,selector);
   }
 });
@@ -999,11 +1063,13 @@ document.addEventListener('input',event=>{
     if(id==='type')view.refreshExample(dialog,value);
     return;
   }
-  if(!['ep','draft','entry','style','visible','shape','template'].includes(scope))return;
+  if(!['ep','row','title','draft','entry','style','visible','shape','template'].includes(scope))return;
   const r=current();
   if (lastEdit!==key || ['template','visible'].includes(scope)){recordEdit(r);lastEdit=key;}
   if(scope==='ep')r.profile[id]=value;
-  if(scope==='ep' && (id==='name'||id==='contact'))view.updateRequiredFields(root,r.profile);
+  if(scope==='row')r.rows[panel==='profile'?'contacts':panel].find(item=>item.id===id)[field]=value;
+  if(scope==='title')r.titles[id]=value;
+  if(scope==='ep'||scope==='row')view.updateRequiredFields(root,r);
   if(scope==='draft')r[id]=value;
   if(scope==='entry')r.entries.find(e=>e.id===id)[field]=value;
   if(scope==='style')r.style[id]=value;
@@ -1102,7 +1168,7 @@ function endDrag(cancelled=false){
 root.addEventListener('pointerup',()=>endDrag());
 root.addEventListener('pointercancel',()=>endDrag(true));
 document.addEventListener('keydown',event=>{
-  if(page!=='editor'||dialog.open||event.isComposing||!(event.ctrlKey||event.metaKey))return;
+  if(page!=='editor'||document.querySelector('dialog[open]')||event.isComposing||!(event.ctrlKey||event.metaKey))return;
   const key=event.key.toLowerCase();
   if(key==='s'){event.preventDefault();showHistory();return;}
   if(event.target.matches('textarea,input,select'))return;
