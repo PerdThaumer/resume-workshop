@@ -79,15 +79,17 @@ function stale(raw){
   return JSON.parse(raw).revision!==revision;
 }
 const conflict='另一窗口已更新资料，保存已暂停。请先备份本页修改，再刷新读取最新资料。';
-function save() {
+function save(changes={}) {
   if(storageBlocked)return;
   try {
     if(stale(localStorage.getItem(storageKey))){showSaveError(conflict);return;}
     const next=model.uid();
-    localStorage.setItem(storageKey,JSON.stringify({...data,revision:next}));
+    localStorage.setItem(storageKey,JSON.stringify({...data,...changes,revision:next}));
+    Object.assign(data,changes);
     revision=next;
     data.revision=next;
     if(saveError)showSaveError('');
+    return true;
   } catch {showSaveError('存储空间不足或不可用，当前修改只保留在此窗口。');}
 }
 window.addEventListener('storage',event=>{
@@ -423,7 +425,7 @@ function finishWizard(manual=false) {
     processed.push(item);
   }
   for (const entry of entries) {
-    if (!data.library.some(item=>item.id===entry.id)) data.library.unshift({...entry,updated:model.now()});
+    if (!entry.detached && !data.library.some(item=>item.id===entry.id)) data.library.unshift({...entry,updated:model.now()});
   }
   const resume=model.draft(w().profile.target.trim()?w().profile.target.trim()+'版':'通用实习简历',w().profile,processed);
   data.wizard=null;
@@ -655,6 +657,48 @@ function changeHistory(source,destination){
   }
 }
 
+function askDelete(collection,id){
+  const item=data[collection].find(row=>row.id===id);
+  if(!item)return;
+  const draft=collection==='drafts';
+  const name=draft?(item.name.trim() || '未命名简历'):(item.title.trim() || model.types[item.type]);
+  const count=draft?item.history.length:data.drafts.filter(r=>r.entries.some(e=>e.source===id)).length;
+  const impact=draft
+    ? '此简历'+(count?'及其 '+count+' 个历史版本':'')+'将永久删除。经历资料和其他简历会保留。'
+    : (count?'已有 '+count+' 份简历使用这条经历。':'')+'仅删除资料库中的记录，简历和填写中的副本会保留。';
+  openDialog(draft?'删除简历？':'删除经历资料？',`
+    <strong class="delete-name">${esc(name)}</strong>
+    ${draft?'':'<p class="excerpt">'+esc(item.raw)+'</p>'}
+    <p>${impact}此操作无法撤销。</p>
+    <div class="dialog-actions">${button('取消','close',{kind:'outline'})}
+    ${button('永久删除','confirm-delete',{id,kind:'delete-confirm'})}</div>`);
+  dialog.dataset.collection=collection;
+  dialog.querySelector('.dialog-actions [data-action=close]').focus();
+}
+function deleteRecord(id){
+  const key=dialog.dataset.collection;
+  if(!dialog.open || !['drafts','library'].includes(key) || !data[key].some(item=>item.id===id))return;
+  const draft=key==='drafts';
+  const changes={[key]:data[key].filter(item=>item.id!==id)};
+  if(!draft && data.wizard){
+    changes.wizard={...data.wizard,entries:data.wizard.entries.map(e=>e.id===id?{...e,detached:true}:e)};
+  }
+  closeDialog();
+  if(!save(changes)){notify('删除未保存，原记录仍保留。',true);return;}
+  if(draft){
+    undo.delete(id);
+    redo.delete(id);
+    if(activeId===id)activeId='';
+    if(templateSource===id)templateSource='';
+    if(!data.drafts.length)Object.assign(filter,{query:'',archived:false});
+  }else{
+    if(libraryDraft?.id===id)libraryDraft=null;
+    if(!data.library.length)Object.assign(libraryFilter,{type:'',query:''});
+  }
+  render();
+  root.querySelector(draft?'.filter-tab[aria-pressed=true],[data-action=blank]':'#library-search,[data-action=library-new]')?.focus({preventScroll:true});
+  notify(draft?'简历已删除':'经历资料已删除');
+}
 function archiveDraft(id,archived,undoing=false){
   const r=data.drafts.find(draft=>draft.id===id);
   r.archived=archived;
@@ -704,6 +748,9 @@ function selectSample(id){
   if(document.activeElement===document.body)root.querySelector('.sample-stage').focus({preventScroll:true});
 }
 const actions={
+  'draft-delete'(id){askDelete('drafts',id);},
+  'library-delete'(id){askDelete('library',id);},
+  'confirm-delete':deleteRecord,
   'sample-source'(){selectSample(null);},
   'sample-layout'(id){selectSample(id);},
   backup(){

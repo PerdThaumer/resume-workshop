@@ -27,7 +27,7 @@ export function draftRows(drafts, query='', archived=false, sort='recent') {
     <span class="record-icon">${icon('logo',22)}</span>
     <div class="grow"><strong>${esc(r.name.trim() || '未命名简历')}</strong>
     <small>${esc(r.profile.target || '通用实习')}　${dateLabel(r.updated)} 更新</small></div>
-    <div class="actions">${archived?button('恢复到列表','unarchive',{id:r.id,kind:'outline'}):
+    <div class="actions">${button('删除','draft-delete',{id:r.id,kind:'text delete-link'})}${archived?button('恢复到列表','unarchive',{id:r.id,kind:'outline'}):
       button('归档','archive',{id:r.id,kind:'text'})+button('复制','copy',{id:r.id,symbol:'copy',kind:'text'})+button('编辑','open',{id:r.id,symbol:'arrow',kind:'outline'})}</div></div>`).join('');
 }
 
@@ -165,7 +165,7 @@ export function libraryRows(items,drafts,filter){
   return visible.map(item=>{
     const used=drafts.filter(r=>r.entries.some(e=>e.source===item.id)).map(r=>r.name);
     return `<article class="library-row">${categoryArt(item.type)}<div class="grow">${item.title?`<small>${types[item.type]}</small>`:''}<h2>${esc(item.title || types[item.type])}</h2><p class="library-excerpt">${esc(item.raw)}</p>
-    <small>${used.length?'已用于 '+esc(used.join('、')):'尚未用于简历'}</small></div>${button('编辑资料','library-edit',{id:item.id,kind:'outline',symbol:'pencil'})}</article>`;
+    <small>${used.length?'已用于 '+esc(used.join('、')):'尚未用于简历'}</small></div><div class="actions">${button('删除','library-delete',{id:item.id,kind:'text delete-link'})}${button('编辑资料','library-edit',{id:item.id,kind:'outline',symbol:'pencil'})}</div></article>`;
   }).join('');
 }
 export function libraryView(items,drafts,filter) {
