@@ -8,6 +8,12 @@ coverage/
 *.docx
 *.key
 *.pem
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
 .DS_Store
 Thumbs.db
 .idea/

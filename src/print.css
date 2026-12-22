@@ -1,0 +1,87 @@
+.resume-page{width:794px;height:1122px;position:relative;overflow:hidden;background:#fff;color:#202823;font-size:var(--resume-size);line-height:var(--resume-leading);font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+.page-body{position:absolute;left:54px;right:54px;top:52px;bottom:52px;display:flow-root;overflow:hidden}
+.resume-header{margin-bottom:25px;padding-bottom:12px;border-bottom:2px solid var(--accent)}
+.resume-header h1{color:var(--accent);font-size:2.55em;line-height:1.2;margin-bottom:6px;overflow-wrap:anywhere;letter-spacing:0}
+.resume-contacts{display:flex;gap:5px 18px;flex-wrap:wrap}
+.resume-page p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:inherit}
+.resume-block{margin-bottom:16px}
+.resume-block h2{overflow-wrap:anywhere;font-size:1.23em;line-height:1.35;color:var(--accent);border-bottom:1px solid var(--accent);padding-bottom:3px;margin:0 0 6px;letter-spacing:0}
+.resume-block h3{font-size:1.05em;margin:0 0 3px;overflow-wrap:anywhere}
+/* Shared paper typography for measurement, on-screen preview and PDF. */
+.resume-page{--title-ink:color-mix(in srgb,var(--accent) 77%,#101822);color:#242934}
+.resume-header h1,.resume-block h2{color:var(--title-ink)}
+.resume-contacts p{min-width:0;max-width:100%}
+.resume-target{font-weight:650}
+.resume-block h3{margin-bottom:.32em}
+.resume-block h2{margin-bottom:.58em}
+.resume-block:has(h2):not(:first-child){margin-top:1.45em}
+.resume-block[data-section=education] h3{margin-bottom:.18em}
+
+/* Single column keeps the entire line available for project descriptions. */
+.layout-clean .resume-header{padding-bottom:1.25em;border-width:1px}
+.layout-clean .resume-header h1{letter-spacing:.055em;margin-bottom:.32em}
+.layout-clean .resume-target{color:var(--title-ink)}
+.layout-clean .resume-block h2{border:0;background:color-mix(in srgb,var(--accent) 8%,white);padding:.29em .65em;letter-spacing:.02em}
+.layout-clean .resume-block:has(h2){margin-top:1.15em}
+
+/* Reserve the rail only when the page actually contains a profile. */
+.layout-columns:has(.resume-header)::before{content:"";position:absolute;inset:0 auto 0 0;width:244px;background:color-mix(in srgb,var(--accent) 39%,#11203c)}
+.layout-columns .page-body:has(.resume-header){left:34px;padding-left:246px}
+.layout-columns .resume-header{position:absolute;left:0;top:0;width:178px;color:white;margin:0;border:0}
+.layout-columns .resume-header h1{font-size:min(2.1em,38px);color:white;margin-bottom:.48em}
+.layout-columns .resume-contacts{display:block}
+.layout-columns .resume-contacts p{margin-bottom:1.1em;font-size:.94em}
+.layout-columns .resume-contacts .resume-target{font-size:1.08em}
+.resume-contacts strong{font-size:.92em;margin-right:.3em}
+.layout-columns .resume-contacts strong{display:block;margin-bottom:.25em;opacity:.85}
+.resume-block h3{display:flex;gap:1em;justify-content:space-between;align-items:baseline}
+.resume-block h3 span{min-width:0}
+.resume-block .item-date{max-width:44%;flex-shrink:0;font-size:.9em;font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
+.item-role,.item-link{overflow-wrap:anywhere;margin-bottom:.24em;font-size:.96em;color:#454956}
+.item-role{font-weight:600}
+.item-link{color:var(--title-ink)}
+@media(min-width:1000px){.workspace-editor .module-nav button[data-action]{padding-block:clamp(6px,1vh,11px)}}
+.layout-columns .resume-block h2{padding-bottom:.34em;border-color:color-mix(in srgb,var(--accent) 30%,white)}
+.layout-columns .resume-header + .resume-block{margin-top:0}
+
+/* Portfolio keeps a supplied work link separate from contact details. */
+.layout-portfolio .resume-header{padding:1.8em 2em;background:color-mix(in srgb,var(--accent) 11%,white);border:0}
+.layout-portfolio .resume-header h1{font-size:2.8em;letter-spacing:.04em;margin-bottom:.25em}
+.layout-portfolio .resume-links{flex-basis:100%;margin-top:.6em;padding-top:.67em;border-top:1px solid color-mix(in srgb,var(--accent) 28%,white);color:var(--title-ink)}
+.layout-portfolio .resume-links strong{margin-right:.65em}
+.layout-portfolio .resume-block h2{border:0;padding:0;font-size:1.38em;letter-spacing:.04em}
+.layout-portfolio .resume-block[data-section=entries] h3{font-size:1.14em}
+.resume-shape{position:absolute;touch-action:none}
+#editor-preview .resume-shape{cursor:move}
+#editor-preview [data-section]{cursor:pointer}
+#editor-preview [data-section]:hover{outline:1px dashed #668e79}
+.shape-text{white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden}
+.shape-line{background:var(--accent)}
+.shape-rect{border:1px solid var(--accent)}
+.shape-image img{width:100%;height:100%;object-fit:contain;display:block}
+.measure{position:fixed;left:-20000px;top:0;width:794px;visibility:hidden}
+.browser-print{display:none}
+@media print{
+  html,body{margin:0!important;padding:0!important;background:white!important}
+  #app,#notice,#storage-error,#tool-hint,dialog,.measure{display:none!important}
+  .browser-print{display:block}
+  .print-pages .resume-page{width:794px;height:1122px;zoom:.999;break-after:page;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .print-pages .resume-page:last-child{break-after:auto}
+}
+
+/* These rules apply to both the measuring surface and the exported paper. */
+.layout-academic .resume-header{text-align:center;border-bottom:3px double var(--accent)}
+.layout-academic .resume-contacts{justify-content:center}
+.layout-academic .resume-header h1,.layout-academic .resume-block h2{font-family:Georgia,"Songti SC",SimSun,serif}
+.layout-academic .resume-block h2{letter-spacing:.09em}
+.layout-academic .resume-block[data-section=custom] p{padding-left:1.2em;text-indent:-1.2em}
+.layout-technical .resume-header{border:0;border-left:5px solid var(--accent);padding:0 0 0 1.25em}
+.layout-technical .resume-block h2{border:0;font-size:1.15em;letter-spacing:.05em}
+.layout-technical .resume-block[data-section=projects]{border-left:2px solid var(--accent);padding-left:1em}
+.layout-technical .item-link{font-family:Consolas,monospace;font-size:.92em}
+.layout-technical .item-role{font-weight:650;color:var(--title-ink)}
+.layout-business .resume-header{display:grid;grid-template-columns:minmax(0,35%) minmax(0,1fr);gap:1em;align-items:center}
+.layout-business .resume-header h1{font-size:2em;margin:0}
+.layout-business .resume-contacts{justify-content:flex-end;min-width:0;grid-column:2}
+.layout-business .resume-block{margin-bottom:.8em}
+.layout-business .resume-block h2{font-size:1.07em;border-bottom:1px solid #aeb2b9;letter-spacing:.08em}

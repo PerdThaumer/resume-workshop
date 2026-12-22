@@ -35,9 +35,12 @@ export function normalizeDraft(r){
   return r;
 }
 export const templates = [
-  {id:'clean', name:'简洁单栏', detail:'适合第一次投递，阅读顺序清晰。', layout:'clean', color:'#164b93', size:14, leading:1.55},
-  {id:'columns', name:'信息双栏', detail:'左侧集中展示姓名与联系方式。', layout:'columns', color:'#284657', size:14, leading:1.55},
-  {id:'portfolio', name:'作品优先', detail:'优先展示作品链接和项目经历。', layout:'portfolio', color:'#9b4428', size:14, leading:1.6}
+  {id:'clean', name:'简洁单栏', detail:'正文占满整行，适合详述项目过程。', layout:'clean', color:'#164b93', size:14, leading:1.55},
+  {id:'columns', name:'信息双栏', detail:'首页左栏展示求职方向和联系方式。', layout:'columns', color:'#284657', size:14, leading:1.55},
+  {id:'portfolio', name:'作品优先', detail:'作品链接放在页首，方便直接查看。', layout:'portfolio', color:'#9b4428', size:14, leading:1.6},
+  {id:'academic',name:'学术研究',detail:'居中署名，分层呈现研究和出版成果。',layout:'academic',color:'#2c3950',size:14,leading:1.65},
+  {id:'technical',name:'技术项目',detail:'项目分段标记，突出技术职责和链接。',layout:'technical',color:'#126450',size:14,leading:1.5},
+  {id:'business',name:'极简商务',detail:'姓名与联系信息并排，压缩首屏高度。',layout:'business',color:'#30343b',size:14,leading:1.45}
 ];
 export const emptyProfile = () => Object.fromEntries(Object.keys(fields).map(key => [key,'']));
 export const experience = (type='course') => ({id:uid(), type, title:'', raw:'', role:'', tools:'', outcome:'', updated:now()});

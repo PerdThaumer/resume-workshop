@@ -10,7 +10,8 @@ const dir=await mkdtemp(join(tmpdir(),'workshop-check-'));
 const browserPath=process.env.RESUME_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 await access(browserPath);
 const base='http://127.0.0.1:4187';
-const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'4187'},windowsHide:true,stdio:['ignore','ignore','inherit']});
+const testDb=join(dir,'test.sqlite');
+const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'4187',WORKSHOP_DB:testDb},windowsHide:true,stdio:['ignore','ignore','inherit']});
 const browser=spawn(browserPath,['--headless','--disable-gpu','--no-first-run','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--remote-debugging-port=0',`--user-data-dir=${join(dir,'profile')}`,'about:blank'],{windowsHide:true,stdio:'ignore'});
 let ws;
 async function until(fn,ms=10000) {
@@ -70,8 +71,8 @@ try {
   // Force the final frame in screenshots even when a background tab is throttled.
   const finishTransitions=()=>js('document.getAnimations().filter(a=>a.effect.getTiming().iterations!==Infinity).forEach(a=>a.finish())');
   async function inspectScreen(name){
-    if(!process.env.RESUME_SCREENSHOT)return;
     await finishTransitions();
+    if(!process.env.RESUME_SCREENSHOT)return;
     const {data}=await send('Page.captureScreenshot',{format:'png'});
     await writeFile(process.env.RESUME_SCREENSHOT.replace('.png','-'+name+'.png'),Buffer.from(data,'base64'));
   }
@@ -88,22 +89,122 @@ try {
         const rect=el.getBoundingClientRect();
         return !rect.width || rect.right>innerWidth+1 || rect.left< -1 || rect.bottom>innerHeight+1 || el.scrollWidth>el.clientWidth+1;
       }).map(el=>[el.className,Math.round(el.getBoundingClientRect().bottom),el.scrollWidth,el.clientWidth])`);
-      if(width===1280 || width===1920)await inspectScreen(name+'-'+width);
+      if(name==='home'){
+        await finishTransitions();
+        const hits=await js(`(()=>{
+          const pocket=document.querySelector('.deck-caption').getBoundingClientRect();
+          const controls=document.querySelector('.sample-controls').getBoundingClientRect();
+          const at=(x,y)=>document.elementFromPoint(x,y)?.closest('button');
+          const reachable=[...document.querySelectorAll('.creation button,.starters button,.deck-caption,.sample-controls button')].every(el=>{
+            const r=el.getBoundingClientRect();
+            return at(r.left+r.width/2,r.top+r.height/2)===el;
+          });
+          const exposed=[...document.querySelectorAll('.deck-page')].every(el=>{
+            const r=el.getBoundingClientRect();
+            const fraction={left:.17,center:.5,right:.83}[el.dataset.slot];
+            return at(r.left+r.width*fraction,r.top+r.height*.42)===el;
+          });
+          const gap=(pocket.bottom+controls.top)/2;
+          const clear=controls.top>pocket.bottom && Array.from({length:20},(_,i)=>at(pocket.left+i*pocket.width/20,gap)).every(el=>!el?.matches('.deck-page'));
+          return {reachable,exposed,clear};
+        })()`);
+        assert.deepEqual(hits,{reachable:true,exposed:true,clear:true},'home hit regions '+width+' '+JSON.stringify(hits));
+      }
+      if([1280,1366,1920].includes(width))await inspectScreen(name+'-'+width);
       assert.deepEqual(problems,[],name+' '+width+'×'+height+' '+JSON.stringify(problems));
       assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'),name+' viewport '+width);
     }
   }
   await exists('.hero');
-  assert.equal(await js('document.querySelectorAll(".paper-deck .resume-page").length'),3);
+  await until(()=>js('document.querySelectorAll(".paper-deck .resume-page").length===3'));
   assert.ok(await js('[...document.querySelectorAll(".paper-deck .resume-header h1")].every(el=>el.offsetHeight<parseFloat(getComputedStyle(el).lineHeight)+2)'));
   assert.equal(await js('getComputedStyle(document.querySelector(".hero-copy")).animationName'),'content-in');
+  const service=name=>click('#services [data-service="'+name+'"]');
+  const account=()=>click('[data-tool=account]');
+  const loginState=label=>until(()=>js('document.querySelector("[data-tool=account]").textContent==='+JSON.stringify(label)));
+  async function credentials(mode){
+    await account();
+    if(mode!=='login')await service(mode);
+    if(mode!=='delete')await set('#account-form [name=email]','student@example.com');
+    else await click('#account-form [type=checkbox]');
+    await set('#account-form [name=password]','example-only-2547');
+    await click('#account-form [type=submit]');
+  }
+  await credentials('register');
+  await loginState('我的账号');
+  await action('blank');
+  await exists('[data-bind="ep:name"]');
+  await js('location.hash="templates"');
+  await exists('#template-source');
+  assert.ok(await js('document.querySelector("#template-source").selectedOptions[0].textContent.includes("空稿用示例预览")'));
+  assert.equal(await js('[...document.querySelectorAll(".template-sheet")].filter(el=>el.textContent.includes("林知夏")).length'),3);
+  await click('.template-card[data-id=clean]');
+  await exists('#template-preview');
+  assert.ok(await js('document.querySelector("#template-preview").textContent.includes("林知夏")'));
+  await action('apply-template');
+  await exists('[data-bind="ep:name"]');
+  assert.equal(await js('document.querySelector(\'[data-bind="ep:name"]\').value'),'');
+  await set('[data-bind="ep:name"]','私有账号测试');
+  await click('.module-nav [data-id=summary]');
+  await set('[data-bind="draft:summary"]','负责项目设计');
+  await click('.editing [data-tool=field]');
+  await set('#ai-key','test-secret-only');
+  await service('save-key');
+  await until(()=>js('document.querySelector("#ai-key")?.value==="" && !!document.querySelector("[data-service=remove-key]")'));
+  const bytes=await readFile(testDb);
+  assert.ok(bytes.includes('student@example.com'));
+  assert.ok(!bytes.includes('test-secret-only'));
+  await js(`{const realFetch=window.fetch;window.fetch=(url,opts)=>{
+    if(url!=='/api/ai')return realFetch(url,opts);
+    window.sent=JSON.parse(opts.body);
+    return Promise.resolve(Response.json({text:'承担项目设计工作'}));
+  }}`);
+  await service('generate');
+  await exists('#ai-result:not([hidden])');
+  assert.ok(await js('window.sent.saved===true && !("key" in window.sent)'));
+  assert.ok(await js('!window.sent.text.includes("私有账号测试")'));
+  assert.equal(await js('document.querySelector(".editing textarea").value'),'负责项目设计');
+  await service('apply');
+  assert.equal(await js('document.querySelector(".editing textarea").value'),'承担项目设计工作');
+  await action('undo');
+  assert.equal(await js('document.querySelector(".editing textarea").value'),'负责项目设计');
+  await account();
+  await service('logout');
+  await loginState('登录');
+  assert.ok(await js('!JSON.stringify(localStorage).includes("私有账号测试")'));
+  await credentials('login');
+  await loginState('我的账号');
+  await js('location.reload()');
+  await exists('.drafts');
+  await account();
+  await service('manage-keys');
+  await exists('[data-service=remove-key]');
+  assert.ok(await js('!document.querySelector("#ai-key").value&&!JSON.stringify(localStorage).includes("test-secret-only")'));
+  await inspectScreen('credentials');
+  await choose('#ai-provider','OpenAI');
+  assert.equal(await js('!!document.querySelector("[data-service=remove-key]")'),false);
+  await choose('#ai-provider','DeepSeek');
+  await service('remove-key');
+  await service('confirm-key');
+  await until(()=>js('!!document.querySelector("[data-service=forget]")'));
+  await service('dismiss');
+  await action('open');
+  await exists('[data-bind="ep:name"]');
+  assert.equal(await js('document.querySelector(\'[data-bind="ep:name"]\').value'),'私有账号测试');
+  await credentials('delete');
+  await loginState('登录');
+  await exists('.hero');
   await click('.sidebar [href="#library"]');
   await exists('.library');
   await js('new Promise((resolve,reject)=>{const art=new Image();art.src="/src/experience.webp";art.decode().then(resolve,reject)})');
   assert.equal(await js('new Set([...document.querySelectorAll(".category-choice .category-art")].map(el=>getComputedStyle(el,"::before").backgroundPosition)).size'),4);
   await inspectScreen('empty');
-  await click('[data-action=writing-example][data-id=club]');
-  await action('write-own');
+  await click('[data-action=inspect-example][data-id=contest]');
+  assert.ok(await js('document.querySelector(".material-detail h2").textContent.includes("竞赛")'));
+  assert.equal(await js('document.querySelectorAll("[data-action=library-new]").length'),4);
+  await click('[data-action=library-new][data-id=club]');
+  await click('#dialog .writing-example summary');
+  assert.ok(await js('document.querySelector("#dialog .writing-example").innerText.includes("报名名单")'));
   assert.equal(await js(q('[data-bind="l:type"]')+'.value'),'club');
   assert.equal(await js('document.querySelector("dialog textarea").value'),'');
   await action('close');
@@ -120,7 +221,18 @@ try {
   await click('.sidebar [href="#templates"]');
   await exists('main .template-grid');
   await inspectScreen('templates');
+  assert.equal(await js('document.querySelectorAll("[data-action=template-preview]").length'),3);
   await checkDesktop('templates','.template-card,.template-title');
+  await choose('#template-group','special');
+  await exists('.thumb-academic .resume-page');
+  await inspectScreen('special');
+  await click('.template-card[data-id=technical]');
+  await exists('#template-preview .layout-technical');
+  await action('favorite');
+  await action('close');
+  await choose('#template-group','favorite');
+  assert.equal(await js('document.querySelectorAll(".template-card").length'),1);
+  await choose('#template-group','general');
   const checks=await js(`(async()=>{
     const {paginate}=await import('/src/preview.js');
     const model=await import('/src/model.js');
@@ -141,7 +253,7 @@ try {
       return passed;
     });
   })()`);
-  assert.deepEqual(checks,[true,true,true]);
+  assert.deepEqual(checks,[true,true,true,true,true,true]);
   assert.equal(await js('document.querySelectorAll(".template-sheet .resume-page").length'),3);
   assert.ok(await js('[...document.querySelectorAll(".template-sheet")].every(el=>Math.abs(el.getBoundingClientRect().height-el.firstElementChild.getBoundingClientRect().height)<2)'));
   await js('history.back()');
@@ -152,9 +264,12 @@ try {
   await exists('.source-note blockquote');
   await click('.sample-stage');
   await exists('.sample-stage .sample-clean');
-  await click('[data-action=sample-layout][data-id=columns]');
+  await js('document.querySelector(".sample-controls [data-id=clean]").focus()');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight'});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight'});
+  assert.equal(await js('document.activeElement.dataset.id'),'columns');
   await exists('.sample-stage .sample-columns');
-  await click('.sample-stage');
+  await action('expand-sample');
   await exists('#template-preview .layout-columns');
   await choose('#compare-layout','portfolio');
   await exists('#template-preview .layout-portfolio .resume-links strong');
@@ -182,13 +297,16 @@ try {
   await send('Emulation.setEmulatedMedia',{features:[]});
   await finishTransitions();
   const home=await send('Page.captureScreenshot',{format:'png'});
-  await checkDesktop('home','.sample-controls,.hero .actions');
+  await checkDesktop('home','.sample-controls,.hero .actions,.deck-caption,.creation button,.starters button');
   if(process.env.RESUME_SCREENSHOT)await writeFile(process.env.RESUME_SCREENSHOT,Buffer.from(home.data,'base64'));
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await inspectScreen('home-mobile');
+  // Use a short viewport so the compact home page actually scrolls.
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:568,deviceScaleFactor:1,mobile:true});
   await js('window.scrollTo(0,document.body.scrollHeight)');
   await until(()=>js('scrollY>0 && Math.abs(document.querySelector(".sidebar").getBoundingClientRect().top)<1'));
   await js('window.scrollTo(0,0)');
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await click('.deck-page[data-slot=left]');
   await exists('.sample-stage .layout-columns');
   await action('sample-source');
@@ -206,6 +324,20 @@ try {
   await action('wizard-next');
   assert.ok(await js('document.activeElement.matches("textarea[aria-invalid=true]")'));
   await set('.wizard textarea','我负责页面设计，使用 Figma，提交了交互原型。');
+  await js('location.hash="home"');
+  await exists('.hero .starters');
+  await send('Emulation.setDeviceMetricsOverride',{width:1707,height:895,deviceScaleFactor:1,mobile:false});
+  await wait(220);
+  await inspectScreen('resume-home');
+  assert.equal(await js('document.querySelector(".creation button").dataset.action'),'start');
+  assert.ok(await js('document.querySelector(".starters .actions").getBoundingClientRect().bottom>innerHeight*.85'));
+  await click('[data-action=start-type][data-id=personal]');
+  await exists('.editor-group:last-of-type [data-action=wizard-remove]');
+  assert.equal(await js('document.querySelector(".wizard textarea").value'),'我负责页面设计，使用 Figma，提交了交互原型。');
+  assert.equal(await js('document.querySelector(".editor-group:last-of-type select").value'),'personal');
+  assert.ok(await js('document.activeElement.matches(".editor-group:last-of-type textarea")'));
+  await action('wizard-remove','.editor-group:last-of-type ');
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await action('wizard-next');
   await exists('.review-choices');
   await click('.review-choices [value=skip]');
@@ -229,6 +361,7 @@ try {
   await set('[data-bind="p:school"]','示例大学');
   await set('[data-bind="p:target"]','产品实习');
   await set('[data-bind="p:contact"]','lin@example.com');
+  await until(()=>js('document.querySelector("#guide-preview").textContent.includes("林小舟")'));
   await action('wizard-next');
   await set('[data-bind$=":type"]','course');
   await action('wizard-add');
@@ -318,6 +451,13 @@ try {
   await action('undo');
   await exists('[data-action=entry-remove]');
   await checkDesktop('editor','.editor-grid,.editor-heading,.editing,.module-nav,.preview-toolbar,#editor-preview');
+  const formWidth=()=>js('document.querySelector(".editing").offsetWidth');
+  const originalWidth=await formWidth();
+  await js('document.querySelector(".split-handle").focus()');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+  assert.equal(await formWidth(),originalWidth+24);
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  assert.equal(await formWidth(),originalWidth);
   await action('fit-sheet');
   await exists('[data-action=fit-sheet][aria-pressed=true]');
   assert.ok(await js('document.querySelector("#editor-preview").scrollHeight<=document.querySelector("#editor-preview").clientHeight+1'));
@@ -411,15 +551,20 @@ try {
   const {stdout:extracted}=await run('pdftotext',['-enc','UTF-8',pdfPath,'-'],{windowsHide:true});
   assert.match(extracted.replace(/\s/g,''),/文末校验/);
   assert.doesNotMatch(extracted.replace(/\s/g,''),/下载开始后的新文字/);
+  await set('.editing [data-bind$=":text"]',long);
   await js('location.hash="templates"');
   await exists('#template-source');
-  await checkDesktop('draft-templates','.template-card,.template-title,#template-source');
+  await checkDesktop('draft-templates','.template-card,.template-title,#template-source,.compare-pages');
   const beforeTrial=await js('localStorage.getItem("resume-workshop-v1")');
   const selected=await js('document.querySelector("#template-source").value');
   assert.ok(selected);
   await choose('#template-source','');
   assert.ok(await js('document.querySelector(".template-sheet").textContent.includes("林知夏")'));
   await choose('#template-source',selected);
+  await click('.compare-pages:not([hidden]) button:last-child');
+  assert.ok(await js('document.querySelector(".compare-pages output").textContent.includes("第 2 页")'));
+  assert.ok(await js('!document.querySelector(".template-grid .resume-header")'));
+  await click('.compare-pages button:first-child');
   await click('.template-card[data-id=columns]');
   assert.ok(await js('document.querySelector("#template-preview").textContent.includes("林小舟")'));
   assert.equal(await js('document.querySelector(".template-card[data-id=columns] .sheet-count").textContent'),await js('document.querySelector("#compare-count").textContent'));
@@ -436,6 +581,12 @@ try {
   await action('confirm-import');
   assert.equal(await js('JSON.parse(localStorage.getItem("resume-workshop-v1")).custom[0].name'),'验收模板');
   await js('location.hash="library"');
+  await exists('.library-row');
+  assert.ok(await js('!document.querySelector("#library-search")'));
+  await action('library-new');
+  await set('[data-bind="l:type"]','club');
+  await set('[data-bind="l:raw"]','整理志愿者报名信息');
+  await action('library-save');
   await set('#library-search','负责访谈与页面设计');
   assert.equal(await js('document.querySelectorAll(".library-row").length'),1);
   await click('[data-action=library-type][data-id=club]');
@@ -447,9 +598,17 @@ try {
   await exists('.library-row [data-category=course]');
   assert.ok(await js('document.querySelector(".library-index").scrollWidth<=document.querySelector(".library-index").clientWidth'));
   await inspectScreen('library-mobile');
+  await action('use-material');
+  await exists('.editing [data-action=entry-remove]');
+  assert.equal(await js('document.querySelectorAll(".editing [data-action=entry-remove]").length'),1);
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   await js('location.hash="home"');
   await exists('.recent-sheet .resume-page');
+  assert.equal(await js('document.querySelectorAll("[data-action=open]").length'),1);
+  assert.ok(await js('!document.querySelector("#draft-search")'));
+  await action('preview-recent');
+  await exists('#recent-preview .resume-page');
+  await action('close');
   assert.ok(await js('document.querySelector(".recent-sheet").textContent.includes("林小舟")'));
   if(process.env.RESUME_SCREENSHOT){
     await finishTransitions();
@@ -458,6 +617,12 @@ try {
   }
   await click('[data-action=open-section][data-id=education]');
   await exists('.editing [data-bind="ep:school"]');
+  await js('location.hash="home"');
+  await action('use-material');
+  await exists('.editing [data-action=entry-confirm]');
+  assert.equal(await js('document.querySelectorAll(".editing [data-action=entry-remove]").length'),2);
+  await action('undo');
+  assert.equal(await js('document.querySelectorAll(".editing [data-action=entry-remove]").length'),1);
   await js('location.hash="home"');
   await exists('.recent-paper');
   await action('copy');
@@ -611,8 +776,96 @@ try {
   await js('location.reload()');
   await exists('.hero');
   assert.equal((await savedData()).drafts.length,0);
-  await action('blank');
+  await click('[data-tool=interview]');
+  await set('#interview-answer','刷新后仍需保留的回答');
+  await set('#ai-key','key-not-in-storage');
+  const prior=await js('performance.timeOrigin');
+  await send('Page.reload');
+  await until(()=>js('performance.timeOrigin!=='+prior+'&&!!document.querySelector(".hero")'));
+  await click('[data-tool=interview]');
+  assert.equal(await js('document.querySelector("#interview-answer").value'),'刷新后仍需保留的回答');
+  assert.ok(await js('!JSON.stringify(sessionStorage).includes("key-not-in-storage")'));
+  await service('clear-chat');await service('discard-chat');
+  assert.equal(await js('document.querySelector("#interview-answer").value'),'');
+  await service('dismiss');
+  const mockAI=()=>js(`{const real=window.fetch;window.turns=[];window.fetch=(url,opts)=>{
+    if(url!=='/api/ai')return real(url,opts);
+    const data=JSON.parse(opts.body);
+    window.turns.push(JSON.parse(data.text));
+    const replies=[
+      {note:'可以从课堂以外的小事开始。',question:'你最近为社团做过什么？',changes:[]},
+      {note:'已经写入招新海报的经历。',question:'海报上哪些内容由你完成？',directions:['视觉设计'],layout:'portfolio',changes:[{section:'entries',index:-1,title:'社团招新',text:'制作招新海报。'}]},
+      {note:'补充了个人分工。',question:'还有什么想修改的？',changes:[{section:'entries',index:0,text:'负责招新海报的版面设计。'}]},
+      {note:'已精简表达。',changes:[{section:'entries',index:0,text:'设计招新海报版面。'}]}
+    ];
+    return Promise.resolve(Response.json({text:JSON.stringify(replies[window.turns.length-1])}));
+  }}`);
+  await click('[data-tool=interview]');
+  await mockAI();
+  await inspectScreen('first-chat');
+  await service('respond');
+  assert.ok(await js('document.querySelector(".conversation [role=alert]").textContent.includes("回答")'));
+  assert.equal(await js('window.turns.length'),0);
+  await set('#ai-key','test-secret-only');
+  await service('remember');
+  assert.equal(await js('document.activeElement.id'),'interview-answer');
+  await click('.chat-library summary');
+  await click('.chat-library input');
+  assert.ok(await js('document.querySelector("[data-service=respond]").textContent.includes("（1）")'));
+  await click('.chat-library input');
+  await service('skip-chat');
+  await until(()=>js('document.querySelector(".conversation").textContent.includes("课堂以外")'));
+  assert.equal(await js('window.turns[0].library.length'),0);
+  await set('#interview-answer','我给社团做了招新海报');
+  await js('document.querySelector("#interview-answer").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true}))');
+  await exists('#interview-paper .resume-block');
+  assert.equal((await savedData()).drafts.length,0);
+  await inspectScreen('interview');
+  assert.ok(await js('!document.querySelector(".recent-turns").textContent.includes("不要虚构")'));
+  for(const [width,height] of [[1024,640],[1366,768],[390,844],[320,568],[1440,1000]]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<600});
+    await wait(180);
+    assert.ok(await js('["#services",".conversation",".chat-proof"].every(s=>{const el=document.querySelector(s);return el.scrollWidth<=el.clientWidth+1})'),'chat width '+width);
+    if(width>840)assert.ok(await js('["respond","accept-chat"].every(name=>{const el=document.querySelector("[data-service="+name+"]");const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})'),'chat controls '+width);
+    if(width===1024||width===390)await inspectScreen('chat-'+width);
+    if(width<=390){
+      await click('[data-service=switch-chat][data-view=proof]');
+      assert.ok(await js('document.querySelector("#interview-paper .resume-block").getBoundingClientRect().width>0'));
+      await click('[data-service=switch-chat][data-view=chat]');
+    }
+  }
+  await service('proof-fit');
+  assert.ok(await js('document.querySelector("#interview-paper .paper-frame").offsetHeight<=document.querySelector("#interview-paper").clientHeight'));
+  await service('proof-fit');
+  await click('[data-service=direction][data-value="视觉设计"]');
+  await exists('#interview-paper .resume-target');
+  await click('[data-service=direction][data-value=""]');
+  const replayTime=await js('performance.timeOrigin');
+  await send('Page.reload');
+  await until(()=>js('performance.timeOrigin!=='+replayTime+'&&!!document.querySelector(".hero")'));
+  await mockAI();await js('window.turns.length=2');
+  await click('[data-tool=interview]');
+  await exists('#interview-paper .resume-block');
+  assert.equal(await js('document.querySelector("#ai-key").value'),'');
+  await set('#ai-key','test-secret-only');await service('remember');
+  await set('#interview-answer','我负责版面设计');
+  await service('finish-chat');
+  await until(()=>js('document.querySelector("#interview-paper").textContent.includes("版面设计")'));
+  assert.equal(await js('window.turns[2].conversation.length'),2);
+  await service('accept-chat');
   await exists('#draft-heading');
+  assert.equal((await savedData()).drafts[0].profile.target,'');
+  assert.equal((await savedData()).drafts[0].entries.length,1);
+  await set('[data-bind="ep:phone"]','private-phone');
+  await click('[data-tool=interview]');
+  await service('skip-chat');
+  await until(()=>js('document.querySelector("#interview-paper").textContent.includes("设计招新海报版面")'));
+  assert.ok(await js('!JSON.stringify(window.turns[3]).includes("private-phone")'));
+  await service('accept-chat');
+  assert.equal((await savedData()).drafts[0].entries[0].text,'设计招新海报版面。');
+  await action('undo');
+  assert.equal((await savedData()).drafts[0].entries[0].text,'负责招新海报的版面设计。');
+  assert.ok(await js('!JSON.stringify(localStorage).includes("test-secret-only")'));
   await js(`{const key='resume-workshop-v1';const saved=JSON.parse(localStorage.getItem(key));saved.revision='new-window';localStorage.setItem(key,JSON.stringify(saved));}`);
   await set('[data-bind="ep:name"]','旧窗口修改');
   await exists('#storage-error');

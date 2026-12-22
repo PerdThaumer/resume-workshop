@@ -2,6 +2,32 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {row,reachable,contactLabel,changedSections,draft, experience, questions, organize, snapshot, duplicate, restore, importTemplate, readStorage} from '../src/model.js';
 import {esc} from '../src/ui.js';
+import {material,proposal} from '../src/interview.js';
+
+test('对话按索引增改，不向模型暴露联系栏、隐藏内容和历史，不采用未知字段',()=>{
+  const r=draft();
+  r.profile.name='private-name';
+  r.profile.phone='private-phone';
+  r.history.push({note:'private-history'});
+  r.hidden.push('awards');
+  r.rows.awards.push({...row('awards'),title:'private-award'});
+  const first=proposal(r,JSON.stringify({directions:['产品设计'],changes:[
+    {section:'education',major:'数字媒体',phone:'假号码'},
+    {section:'projects',index:-1,title:'访谈',text:'整理记录',id:'invalid',link:'private-link'}
+  ]})).draft;
+  assert.equal(first.profile.phone,r.profile.phone);
+  assert.equal(first.profile.target,'');
+  assert.equal(r.rows.projects.length,0);
+  assert.doesNotMatch(JSON.stringify(material(first)),/private/);
+  const next=proposal(first,JSON.stringify({changes:[{section:'projects',index:0,text:'归纳访谈记录'}]})).draft;
+  assert.equal(next.rows.projects.length,1);
+  assert.equal(next.rows.projects[0].text,'归纳访谈记录');
+  assert.equal(next.rows.projects[0].id,first.rows.projects[0].id);
+  assert.throws(()=>proposal(first,'无效格式'));
+  for(const change of [{section:'contacts',index:-1},{section:'projects',index:12},{section:'__proto__'}]){
+    assert.throws(()=>proposal(first,JSON.stringify({changes:[change]})));
+  }
+});
 
 test('整理仅使用已给事实，未知项可以留空',()=>{
   const original={...experience(),raw:'小组做了一个二手原型',role:'负责访谈',outcome:'形成访谈记录'};

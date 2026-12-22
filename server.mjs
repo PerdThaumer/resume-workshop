@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {createHash} from 'node:crypto';
+import {createApi} from './api.mjs';
 import {readFile, writeFile, mkdtemp, rm, access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -10,8 +12,10 @@ const port = Number(process.env.PORT || 4173);
 const host = '127.0.0.1';
 const origin = `http://${host}:${port}`;
 const assets = new Map([
+  ['/src/interview.js',['src/interview.js','text/javascript']],
+  ['/src/services.js',['src/services.js','text/javascript']],
   ['/',['index.html','text/html']], ...['app.js','model.js','preview.js','ui.js','views.js'].map(file => ['/src/'+file,['src/'+file,'text/javascript']]),
-  ['/src/style.css',['src/style.css','text/css']],
+  ...['style','workspace','assistant','print'].map(name=>['/src/'+name+'.css',['src/'+name+'.css','text/css']]),
   ['/src/experience.webp',['src/experience.webp','image/webp']]
 ]);
 const browsers = [
@@ -105,7 +109,7 @@ async function pdf(req,res) {
     if (!browser) {res.writeHead(503).end(); return;}
     temp = await mkdtemp(join(tmpdir(),'resume-workshop-'));
     const input = join(temp,'resume.html');
-    const printStyles = await readFile(new URL('./src/style.css',import.meta.url),'utf8');
+    const printStyles = (await Promise.all(['style','print'].map(name=>readFile(new URL('./src/'+name+'.css',import.meta.url),'utf8')))).join('\n');
     await writeFile(input,`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
       <style>${printStyles}</style><body class="export-file">${pages}</body></html>`);
@@ -121,17 +125,24 @@ async function pdf(req,res) {
   }
 }
 
+const api=createApi(origin,port);
 http.createServer(async (req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   if (req.headers.host !== `${host}:${port}`) {res.writeHead(403).end(); return;}
+  if(req.url.startsWith('/api/'))return api(req,res);
   if (req.method === 'POST' && req.url === '/pdf') {await pdf(req,res); return;}
   const asset = assets.get(req.url);
   if (!asset || req.method !== 'GET') {res.writeHead(404).end(); return;}
   try {
-    res.writeHead(200,{'Content-Type':asset[1].startsWith('text/')?asset[1]+'; charset=utf-8':asset[1]});
-    res.end(await readFile(fileURLToPath(new URL(asset[0],import.meta.url))));
+    res.setHeader('Content-Type',asset[1].startsWith('text/')?asset[1]+'; charset=utf-8':asset[1]);
+    const body=await readFile(fileURLToPath(new URL(asset[0],import.meta.url)));
+    const etag='"'+createHash('sha256').update(body).digest('base64url')+'"';
+    res.setHeader('Cache-Control','no-cache');
+    res.setHeader('ETag',etag);
+    if(req.headers['if-none-match']===etag){res.writeHead(304).end();return;}
+    res.end(body);
   } catch {res.end();}
 }).listen(port,host,() => console.log(`简历工坊已启动：${origin}`));

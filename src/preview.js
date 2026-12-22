@@ -6,17 +6,27 @@ const H = 1122;
 const bounded = (n,min,max,fallback) => Number.isFinite(Number(n)) ? Math.max(min,Math.min(max,Number(n))) : fallback;
 export const imageData = value => /^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(value || '');
 
+function headerContacts(resume) {
+  const p=resume.profile;
+  return [['target',p.target,''],['city',p.city,'城市'],['contact',p.contact,contactLabel(p)],['phone',p.phone,'电话'],
+    ...(resume.rows?.contacts || []).map(item=>['other',item.text,item.title.trim() || '联系方式']),
+    ['links',p.links,'作品集']].filter(([,value])=>value?.trim());
+}
+
+export function hasPreviewContent(resume) {
+  return Boolean(resume.profile.name?.trim() || headerContacts(resume).length ||
+    resume.shapes.length || contentBlocks(resume).length);
+}
+
 function pageHTML(resume, first) {
   const p = resume.profile;
   const {layout,color,size,leading} = resume.style;
   const accent = /^#[\da-f]{6}$/i.test(color) ? color : '#23483d';
-  const contacts = [['target',p.target,''],['city',p.city,'城市'],['contact',p.contact,contactLabel(p)],['phone',p.phone,'电话'],
-    ...(resume.rows?.contacts || []).map(item=>['other',item.text,item.title.trim() || '联系方式']),
-    ['links',p.links,'作品集']].filter(([,value])=>value?.trim());
-  return `<article class="resume-page layout-${['clean','columns','portfolio'].includes(layout)?layout:'clean'}" style="--accent:${accent};--resume-size:${bounded(size,10,22,14)}px;--resume-leading:${bounded(leading,1.15,2.2,1.55)}">
+  const contacts = headerContacts(resume);
+  return `<article class="resume-page layout-${['clean','columns','portfolio','academic','technical','business'].includes(layout)?layout:'clean'}" style="--accent:${accent};--resume-size:${bounded(size,10,22,14)}px;--resume-leading:${bounded(leading,1.15,2.2,1.55)}">
     <div class="page-body">${first && (p.name || contacts.length) ? `<header class="resume-header" data-section="profile">${p.name ? `<h1>${esc(p.name)}</h1>` : ''}<div class="resume-contacts">${contacts.map(([kind,value,label])=>`<p class="resume-${kind}">${label?`<strong>${esc(label)}</strong> `:''}${esc(value)}</p>`).join('')}</div></header>` : ''}</div></article>`;
 }
-function contentBlocks(resume) {
+export function contentBlocks(resume) {
   const p = resume.profile;
   const content = {
     education:[{title:p.school,date:p.grade,role:[p.major,p.degree].filter(Boolean).join(' · '),

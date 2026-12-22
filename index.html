@@ -6,9 +6,13 @@
   <meta name="theme-color" content="#ffffff">
   <title>简历工坊</title>
   <link rel="stylesheet" href="/src/style.css">
+  <link rel="stylesheet" href="/src/print.css">
+  <link rel="stylesheet" href="/src/assistant.css" media="screen">
+  <link rel="stylesheet" href="/src/workspace.css" media="screen">
 </head>
 <body>
-  <div id="app"></div>
+  <a href="#main-content" id="skip">跳至主要内容</a>
+  <div id="app"><div class="loading-shell" role="status">正在打开简历工坊…</div></div>
   <div id="notice" role="status" aria-live="polite" hidden></div>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <dialog id="remove-prompt" aria-labelledby="remove-title" aria-describedby="remove-detail">
