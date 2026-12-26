@@ -44,6 +44,8 @@ function match(ctx,r){
   const input=p.querySelector('textarea'),result=p.querySelector('.coverage');
   function draw(){
     const v=r.match;
+    const analyze=p.querySelector('.footer-tools button');
+    if(analyze)analyze.textContent=v?'重新分析':'分析岗位';
     if(!v){
       result.innerHTML='<h3>当前简历正文</h3><div class="wb-text">'+esc(visibleResumeText(r)||'填写简历后可以在这里对照正文。')+'</div>';
       return;
@@ -62,34 +64,47 @@ function match(ctx,r){
       return;
     }
     const all=evidenceFor(r,[...v.matched,...v.missing]);
-    const evidence=all.filter(e=>e.hits.length);
-    const absent=all.filter(e=>!e.hits.length).map(e=>e.term);
-    const groups=['否定表述','表述冲突','需要核对','学习中','相关技能','已提及'];
-    const display=e=>`<details class="match-proof" ${e.state!=='已提及'?'open':''}><summary>${esc(e.term)} · ${e.state==='已提及'?(e.hits.some(h=>h.practice&&h.state==='已提及')?'有经历依据':'仅文字提及'):e.state}</summary>
-      ${e.hits.map(h=>`<button type="button" data-proof="${esc(h.key)}" data-row="${esc(h.id||'')}">${esc(h.label)} · ${h.state}　${esc(h.quote)} ${icon('arrow',14)}</button>`).join('')}</details>`;
-    const analysis=analyzeJobDescription(v.text,r);
-    const {requirements,total,fulfillment,practice}=analysis;
-    result.innerHTML=`<div class="jd-metrics">
-      <div><span>关键词覆盖率</span><strong>${analysis.assessable?v.score+'%':'—'}</strong></div>
+    const {requirements,total,fulfillment,practice,met,partial}=analyzeJobDescription(v.text,r);
+    const missing=requirements.filter(g=>!g.optional&&!g.manual&&g.state!=='已体现');
+    const sources=new Map(all.map(e=>[e.term,e.hits]));
+    const jump=(key,label)=>`<button type="button" data-proof="${key}">${label} ${icon('arrow',14)}</button>`;
+    function requirement(g){
+      const hits=g.label.split(' 或 ').flatMap(term=>sources.get(term)||[]);
+      const status=g.manual?'人工核实':g.practice?'有经历依据':g.state==='已体现'?'正文已提及':g.state;
+      const options=g.manual?[['education','查看教育背景'],['internship','查看实习经历']]:
+        [['projects','项目经历'],['internship','实习经历'],['entries','校园经历'],['skills','技能与特长']];
+      const links=hits.length?hits.map(h=>`<button type="button" data-proof="${esc(h.key)}" data-row="${esc(h.id||'')}">${esc(h.label)} · ${esc(h.quote)} ${icon('arrow',14)}</button>`).join(''):
+        `<div class="jd-jump">${options.map(([key,name])=>jump(key,esc(r.titles?.[key]||name))).join('')}</div>`;
+      return `<details class="match-proof"><summary><span>${esc(g.label)}${g.kind==='必需'?' · 必需':''}</span><small>${esc(status)}</small>${icon('down',15)}</summary>
+        ${hits.length?'':'<p>如有相关经历，可前往对应栏目核对。</p>'}${links}</details>`;
+    }
+    function group(title,items){
+      return items.length?`<section class="jd-group"><h3>${title} · ${items.length}</h3>${items.map(requirement).join('')}</section>`:'';
+    }
+    result.scrollTop=0;
+    result.innerHTML=`<div class="jd-result">
       <div><span>要求满足度</span><strong>${total?fulfillment+'%':'—'}</strong></div>
-      <div><span>有经历依据</span><strong>${total?practice+' / '+total:'—'}</strong></div></div>
-      <details class="jd-help"><summary>如何计算</summary><p>覆盖率按岗位词权重计算。要求满足度将任选条件合并，相关技能按半项估算。加分项和需人工核实的资格条件单列。经历依据统计项目、校园或实习中直接提及的要求，不能证明熟练程度。</p></details>
-      <h3>岗位要求</h3>${requirements.map(g=>`<div class="jd-requirement"><small>${esc(g.kind)}</small><span>${esc(g.label)}</span><span>${esc(g.state)}</span></div>`).join('')}
-      ${absent.length?'':'<p>可展开下方原句核对判断。</p>'}
-      ${groups.map(state=>evidence.filter(e=>e.state===state).map(display).join('')).join('')}`;
+      <div>${total?`<b>${total} 项要求中，${met} 项已体现</b>
+        <p>${practice} 项有经历依据${partial?'，'+partial+' 项有相关技能':''}</p>`:'没有可自动评估的核心要求'}</div></div>
+      ${group('需要补充或核对',missing)}
+      ${group('需要人工核实',requirements.filter(g=>g.manual))}
+      ${group('已体现',requirements.filter(g=>!g.optional&&!g.manual&&g.state==='已体现'))}
+      ${group('加分项',requirements.filter(g=>g.optional))}
+      <details class="jd-help"><summary>关键词覆盖率 ${v.assessable?Number(v.score)+'%':'—'} · 查看计算方式</summary>
+      <p>覆盖率按关键词权重计算。要求满足度将任选条件合并，相关技能按半项估算，加分项和人工核实项不计入。经历依据为项目、校园或实习中的直接提及，不能证明熟练程度。</p></details>`;
     for(const link of result.querySelectorAll('[data-proof]')){
-      link.onclick=()=>ctx.openSection(r,link.dataset.proof,link.dataset.row?'[data-entry="'+CSS.escape(link.dataset.row)+'"] :is(input,textarea)':':is(input,textarea)');
+      link.onclick=()=>ctx.openSection(r,link.dataset.proof,link.dataset.row?'[data-entry="'+CSS.escape(link.dataset.row)+'"] :is(input,textarea)':':is([data-action=row-add],[data-action=entry-add],input,textarea)');
     }
   }
   input.value=r.match?.text||'';
   function resize(){input.style.height='auto';input.style.height=Math.min(innerHeight*.46,input.scrollHeight+6)+'px';}
-  draw();resize();input.oninput=()=>{resize();draw();};
+  draw();resize();input.oninput=()=>{resize();draw();p.report('');};
   p.querySelector('select').onchange=e=>{
     r=choices.find(d=>d.id===e.target.value);
     if(!input.value.trim())input.value=r.match?.text||'';
     draw();resize();p.report('');
   };
-  p.add('分析岗位',()=>{
+  p.add(r.match?'重新分析':'分析岗位',()=>{
     try{r.match={...analyzeJobDescription(input.value,r),source:visibleResumeText(r)};ctx.save();draw();p.report('');}
     catch(e){p.report(e.message);}
   },'primary');
@@ -293,7 +308,7 @@ export function mount(ctx){
     };
   }else ctx.dialog.onclose=null;
   if(page==='editor'){
-    root.querySelector('.editor-heading .actions').prepend(btn('岗位匹配',()=>match(ctx,current()),'outline'));
+    root.querySelector('.editor-heading [data-tool=interview]').before(btn('岗位匹配',()=>match(ctx,current()),'text jd-trigger','skills'));
   }
   if(page==='library'||page==='create'){
     if(page==='library'){

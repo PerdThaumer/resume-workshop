@@ -547,8 +547,6 @@ body:has(dialog[open]) #notice{bottom:auto;top:4px}
   :is(.templates,.library) .page-heading h1{font-size:clamp(36px,4.2vw,62px);line-height:1.2}
   :is(.templates,.library) .page-heading p{font-size:18px;margin-top:12px}
   :is(.templates,.library) .page-heading .button{font-size:15px;min-height:44px;padding-inline:19px}
-  .templates .page-heading .outline{background:var(--blue);color:white;border-color:var(--blue)}
-  .templates .page-heading .outline:hover:not(:disabled){background:var(--blue-dark);color:white}
   .templates .page-heading,.library .page-heading{margin-bottom:clamp(28px,4vw,56px)}
   .templates .template-card{border:0;background:transparent;border-radius:0;overflow:visible}
   .template-card:is(:hover,:focus-visible){box-shadow:none}

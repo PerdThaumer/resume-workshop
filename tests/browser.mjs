@@ -193,12 +193,16 @@ try {
   await click('.utilities .footer-tools button.primary');
   await set('[data-bind="ep:name"]','小李');
   await set('[data-bind="ep:contact"]','li@example.org');
-  await click('.editor-heading .actions button');
+  await click('.editor-heading .jd-trigger');
   await set('.utilities textarea','熟悉 Python 和 SQL');
   await click('.utilities .footer-tools button');
   await exists('.coverage strong');
   await exists('.match-proof [data-proof]');
   await inspectScreen('coverage');
+  await click('.jd-group summary');
+  await exists('.match-proof[open] .jd-jump [data-proof=projects]');
+  assert.equal(await js('document.querySelector(".jd-result strong").textContent'),'50%');
+  assert.ok(await js('document.querySelector(".jd-group").textContent.includes("SQL")'));
   await set('.match-pane textarea','另一份岗位描述');
   assert.ok(await js('!document.querySelector(".coverage strong")'));
   await click('.coverage button');
@@ -230,7 +234,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await inspectScreen('workbench-mobile');
   assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
-  await exists('.wb-next [data-wb=deliver]');
+  assert.equal(await js('document.querySelector(".wb-next [data-wb]").dataset.wb'),'education');
   await click('.wb-next [data-wb=education]');
   await exists('[data-bind="ep:school"]');
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
@@ -250,7 +254,7 @@ try {
   await click('[data-review-index="1"]');
   await until(()=>js('document.activeElement.matches(".editing [data-entry] textarea")'));
   assert.equal(await js('document.querySelector("#draft-heading").textContent'),'第二份待核对简历');
-  await click('.editor-heading .actions button');
+  await click('.editor-heading .jd-trigger');
   await set('.match-pane textarea','熟悉 Python 和 SQL');
   await click('.match-pane .footer-tools button:nth-child(2)');
   await set('#job-title','数据分析实习');
@@ -312,6 +316,14 @@ try {
   await loginState('我的账号');
   await click('.versions a[href="#create"]');
   await action('blank');
+  await exists('[data-bind="ep:name"]');
+  await js('location.hash="home"');
+  await exists('.single-draft');
+  assert.ok(await js('!document.querySelector(".version-actions details")'));
+  assert.equal(await js('[...document.querySelectorAll(".version-actions button")].map(b=>b.dataset.action).join(",")'),'copy,rename,archive,draft-delete');
+  await checkDesktop('single-actions','.single-draft,.version-actions .button,.history-heading');
+  await inspectScreen('single-draft');
+  await action('open');
   await exists('[data-bind="ep:name"]');
   await js('location.hash="templates"');
   await exists('#template-source');
@@ -640,6 +652,7 @@ try {
   await action('undo');
   await exists('[data-action=entry-remove]');
   await checkDesktop('editor','.editor-grid,.editor-heading,.editing,.module-nav,.preview-toolbar,#editor-preview');
+  assert.ok(await js('document.documentElement.scrollHeight<=innerHeight+1'),'桌面编辑器不应出现页面级滚动条');
   const formWidth=()=>js('document.querySelector(".editing").offsetWidth');
   const originalWidth=await formWidth();
   await js('document.querySelector(".split-handle").focus()');
@@ -744,6 +757,14 @@ try {
   await set('.editing [data-bind$=":text"]',long);
   await js('location.hash="templates"');
   await exists('#template-source');
+  assert.equal(await js('document.querySelectorAll(".applied-label").length'),1);
+  await action('compare-layouts');
+  await exists('.pair-pages>div:nth-child(2) .resume-page');
+  await inspectScreen('layout-pair');
+  assert.ok(await js('document.querySelector(".pair-pages").scrollWidth<=document.querySelector(".pair-pages").clientWidth+1'));
+  await choose('.pair-tools select','portfolio');
+  assert.equal(await js('document.querySelector(".pair-tools label:last-child option[value=portfolio]").disabled'),true);
+  await action('close');
   await checkDesktop('draft-templates','.template-card,.template-title,#template-source,.compare-pages');
   const beforeTrial=await js('localStorage.getItem("resume-workshop-v2")');
   const selected=await js('document.querySelector("#template-source").value');
@@ -777,6 +798,14 @@ try {
   await set('[data-bind="l:type"]','club');
   await set('[data-bind="l:raw"]','整理志愿者报名信息');
   await action('library-save');
+  await set('#library-usage','unused');
+  assert.equal(await js('document.querySelectorAll(".library-row").length'),1);
+  assert.ok(await js('document.querySelector(".library-row").textContent.includes("志愿者")'));
+  await set('#library-usage','used');
+  assert.equal(await js('document.querySelectorAll(".library-row").length'),1);
+  await set('#library-usage','');
+  await inspectScreen('library-all');
+  assert.ok(await js('document.querySelector("#library-search").offsetHeight===document.querySelector("#library-usage").offsetHeight'));
   await set('#library-search','负责访谈与页面设计');
   assert.equal(await js('document.querySelectorAll(".library-row").length'),1);
   await click('[data-action=library-type][data-id=club]');
@@ -799,7 +828,8 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   await js('location.hash="home"');
   await exists('.version-detail');
-  assert.ok(await js('!!document.querySelector("#draft-search")&&!document.querySelector(".resume-overview")'));
+  await exists('.single-draft .record-thumb .resume-page');
+  assert.ok(await js('!document.querySelector(".version-index,#draft-search")'));
   await action('preview-recent');
   await exists('#recent-preview .resume-page');
   assert.ok(await js('document.querySelector("#recent-preview").textContent.includes("林小舟")'));
@@ -821,6 +851,11 @@ try {
   await exists('#version-preview');
   await exists('.text-diff mark');
   await inspectScreen('version-diff');
+  await click('.version-switch button:last-child');
+  await exists('#version-preview .resume-page');
+  assert.ok(await js('document.querySelector("[data-action=restore]").getBoundingClientRect().bottom<=innerHeight'));
+  await inspectScreen('version-layout');
+  await click('.version-switch button:first-child');
   assert.equal(await js('document.querySelector("#restore-name").checked'),false);
   await click('#restore-name');
   await action('restore');
@@ -832,7 +867,10 @@ try {
   }
   await js('location.hash="workbench"');
   await click('[popovertarget=wb-modules]');
-  await click('.wb-modules:popover-open [data-wb=education]');
+  await exists('.wb-modules:popover-open');
+  assert.ok(await js('![...document.querySelectorAll(".quick-edit [data-wb]")].some(el=>document.querySelector(".wb-modules [data-wb="+el.dataset.wb+"]"))'));
+  await js('document.querySelector("#wb-modules").hidePopover()');
+  await click('.quick-edit [data-wb=education]');
   assert.ok(await js('document.querySelector(".sidebar [aria-current]").hash==="#workbench"'));
   await exists('.editing [data-bind="ep:school"]');
   await js('location.hash="workbench"');
@@ -942,6 +980,8 @@ try {
   await exists('.family-title');
   await action('group-drafts');
   await inspectScreen('drafts');
+  assert.ok(await js('[...document.querySelectorAll(".version-actions button")].every(b=>b.offsetWidth>0&&b.getBoundingClientRect().top===document.querySelector(".version-actions button").getBoundingClientRect().top)'));
+  await inspectScreen('drafts-actions');
   await click('#draft-list [data-action=preview-recent]');
   await exists('#recent-preview .resume-page');
   await action('close');
@@ -1028,6 +1068,20 @@ try {
   await set('[data-bind$=":link"]','https://example.com/market');
   await action('row-add');
   await set('.editor-group:nth-of-type(2) [data-bind$=":title"]','第二个项目');
+  await action('fold-entry');
+  assert.equal(await js('document.querySelector(".editing .folded input").offsetHeight'),0);
+  assert.ok(await js('document.querySelector(".editing .folded .entry-heading").textContent.includes("校园二手交易平台")'));
+  await action('fold-entry');
+  assert.equal(await js('document.querySelector(".save-state").textContent'),'已保存');
+  await js(`(()=>{
+    const from=document.querySelector(".entry-grip"),to=document.querySelector(".editing .editor-group:nth-of-type(2)");
+    const dataTransfer=new DataTransfer();
+    for(const [target,type] of [[from,'dragstart'],[to,'dragover'],[to,'drop']])
+      target.dispatchEvent(new DragEvent(type,{dataTransfer,bubbles:true,cancelable:true}));
+  })()`);
+  assert.equal(await js('document.querySelector(".editing [data-bind$=title]").value'),'第二个项目');
+  await action('undo');
+  assert.equal(await js('document.querySelector(".editing [data-bind$=title]").value'),'校园二手交易平台');
   await action('row-up');
   assert.equal(await js('document.querySelector(".editing [data-bind$=title]").value'),'第二个项目');
   await action('row-remove');
@@ -1037,10 +1091,12 @@ try {
   const savedData=()=>js('JSON.parse(localStorage.getItem("resume-workshop-v2"))');
   const beforeDelete=await savedData();
   await js('location.hash="library"');
+  await click('.material-body .manage-menu summary');
   await action('library-delete');
   assert.ok(await js('document.activeElement.matches(".dialog-actions [data-action=close]")'));
   await action('close','.dialog-actions ');
   assert.deepEqual(await savedData(),beforeDelete);
+  await click('.material-body .manage-menu summary');
   await action('library-delete');
   await action('confirm-delete');
   assert.equal((await savedData()).library.length,beforeDelete.library.length-1);
@@ -1197,6 +1253,7 @@ try {
   await js(`{const key='resume-workshop-v2';const saved=JSON.parse(localStorage.getItem(key));saved.revision='new-window';localStorage.setItem(key,JSON.stringify(saved));}`);
   await set('[data-bind="ep:name"]','旧窗口修改');
   await exists('#storage-error');
+  assert.equal(await js('document.querySelector(".save-state").textContent'),'未保存');
   await action('retry-save');
   await exists('#storage-error [data-action=reload-save]');
   assert.equal(await js('JSON.parse(localStorage.getItem("resume-workshop-v2")).revision'),'new-window');

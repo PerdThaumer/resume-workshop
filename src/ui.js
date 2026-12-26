@@ -1,4 +1,12 @@
 const paths = {
+  archive:'<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8m-9 4h4"/>',
+  trash:'<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"/>',
+  compare:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M6 9h3m6 0h3M6 13h3m6 0h3"/>',
+  grip:'<path d="M9 5h.1M9 12h.1M9 19h.1M15 5h.1M15 12h.1M15 19h.1" stroke-width="3"/>',
+  more:'<path d="M5 12h.1M12 12h.1M19 12h.1" stroke-width="3"/>',
+  word:'<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 11l1.5 6 2-4 2 4 1.5-6"/>',
+  pdf:'<path d="M5 11V3h10l4 4v4M14 3v5h5M3 19v-6h2a1.5 1.5 0 0 1 0 3H3m6-3h1a3 3 0 0 1 0 6H9zM16 19v-6h4m-4 3h3"/>',
+  photo:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/>',
   settings:'<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/>',
   expand:'<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   key:'<circle cx="8" cy="15" r="5"/><path d="M11.5 11.5 21 2m-4 4 3 3m-6 0 2 2"/>',

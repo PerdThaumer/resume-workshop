@@ -23,7 +23,7 @@ const storageBlocked=Boolean(loaded.error);
 const undo=new Map();
 const redo=new Map();
 const filter={query:'',archived:false,sort:'recent'};
-const libraryFilter={type:'',query:''};
+const libraryFilter={type:'',query:'',usage:''};
 let templateSource='', comparison,templateGroup='general';
 const samplePages=new Map();
 const favorites=()=>Array.isArray(data.favorites)?data.favorites:[];
@@ -79,8 +79,18 @@ function notify(message, error=false,undoAction=null) {
   };
   expireNotice(undoAction?9000:error?7000:3500);
 }
+// Reflect the real storage queue. A late response may belong to an older edit.
+let savingRevision;
+function paintSaveState(){
+  const status=root.querySelector('.save-state');
+  if(!status)return;
+  const label=saveError?'未保存':savingRevision?'正在保存…':revision?'已保存':'';
+  status.classList.toggle('save-failed',!!saveError);
+  if(status.textContent!==label)status.textContent=label;
+}
 function showSaveError(message){
   saveError=message;
+  paintSaveState();
   let banner=document.querySelector('#storage-error');
   if(!message){banner?.remove();return;}
   if(!banner){
@@ -106,7 +116,13 @@ function save(changes={}) {
     revision=model.uid();
     Object.assign(data,changes,{revision});
     session.raw=true;
-    return persist(data,previous,showSaveError);
+    const pending=persist(data,previous,showSaveError);
+    const token=savingRevision=revision;
+    paintSaveState();
+    pending.then(()=>{
+      if(savingRevision===token){savingRevision=null;paintSaveState();}
+    });
+    return pending;
   }
   try {
     if(stale(localStorage.getItem(storageKey))){showSaveError(conflict);return;}
@@ -115,6 +131,7 @@ function save(changes={}) {
     Object.assign(data,changes);
     revision=next;
     data.revision=next;
+    paintSaveState();
     if(saveError)showSaveError('');
     return true;
   } catch {showSaveError('存储空间不足或不可用，当前修改只保留在此窗口。');}
@@ -218,6 +235,7 @@ function route() {
   if(page==='editor'&&requestedField){
     const field=root.querySelector('.editing '+requestedField);
     requestedField='';
+    if(field?.closest('.folded'))foldEntry(field.closest('.folded'),false);
     field?.focus({preventScroll:true});
     field?.scrollIntoView({block:'nearest'});
   }
@@ -257,6 +275,8 @@ function render(openShape='') {
   const previousPanel=root.querySelector('.module-nav [aria-current=true]')?.dataset.id;
   const oldPreview=root.querySelector('#editor-preview');
   if(oldPreview?.clientWidth && oldPreview.dataset.owner===activeId)previewPosition=oldPreview.scrollTop;
+  const folded=previousPanel===panel&&oldPreview?.dataset.owner===activeId?
+    new Set([...root.querySelectorAll('.editing .folded')].map(el=>el.dataset.entry)):new Set();
   const expanded=[...root.querySelectorAll('.shape-detail[open]')].map(el=>el.id);
   const pages={
     home:()=>view.versions(data,filter),
@@ -302,11 +322,14 @@ function render(openShape='') {
   }
   if(page==='wizard'){updateReviewCount();guidePreview();}
   if(page==='library'&&root.querySelector('.material-detail')&&data.library.length)inspectMaterial();
+  watchDraftList();
   if(page==='home'&&!extensions){
     const link=root.querySelector('.version-empty a');
     if(link){link.href='#create';link.textContent='选择创建方式';}
   }
   if (page==='editor') {
+    paintSaveState();
+    setupEntryOrder(root.querySelector('.editing'),folded);
     setCompactPane(compactPane);
     root.querySelector('#editor-preview').dataset.owner=activeId;
     if(previousPanel===panel)root.querySelector('.editing').scrollTop=previousScroll;
@@ -385,7 +408,8 @@ function markSelection(){
     block.classList.toggle('selected-entry',Boolean(match));
     if(match&&!target)target=block;
   }
-  if(target&&preview.clientHeight){
+  if(target&&preview.clientHeight&&(target.dataset.entry||panel)!==preview.dataset.following){
+    preview.dataset.following=target.dataset.entry||panel;
     const rect=target.getBoundingClientRect(),bounds=preview.getBoundingClientRect();
     if(rect.bottom<bounds.top+24||rect.top>bounds.bottom-24)preview.scrollTop+=rect.top-bounds.top-20;
   }
@@ -448,6 +472,8 @@ function refreshPreview(keepPage=false, jumpTo=null) {
     }
     document.querySelector('#zoom-label').textContent=Math.round(zoom*100)+'%';
     const count=root.querySelector('#page-count');
+    if(container.dataset.count&&Number(container.dataset.count)!==result.count)notify('简历页数已变为 '+result.count+' 页');
+    container.dataset.count=result.count;
     if(result.count===1)count.textContent='1 页';
     else {
       const options=Array.from({length:result.count},(_,i)=>`<option value="${i}">第 ${i+1} 页</option>`).join('');
@@ -537,6 +563,52 @@ function reorder(collection,index,direction) {
   if (index<0 || next<0 || next>=collection.length) return;
   [collection[index],collection[next]]=[collection[next],collection[index]];
 }
+function foldEntry(group,fold){
+  group.classList.toggle('folded',fold);
+  group.classList.toggle('unfolding',!fold);
+  group.querySelector('[data-action=fold-entry]').setAttribute('aria-expanded',String(!fold));
+  if(fold){
+    const item=model.sectionItems(current(),panel==='profile'?'contacts':panel).find(v=>v.id===group.dataset.entry);
+    group.querySelector('.entry-heading small').textContent=[item.title,item.role,item.date].filter(Boolean).join(' · ')||'尚未填写';
+  }
+}
+function setupEntryOrder(editor,folded){
+  for(const group of editor.querySelectorAll('[data-entry]')){
+    if(folded.has(group.dataset.entry))foldEntry(group,true);
+  }
+  let source;
+  const clear=()=>editor.querySelectorAll('.drag-before,.drag-after').forEach(el=>el.classList.remove('drag-before','drag-after'));
+  editor.ondragstart=event=>{
+    if(!event.target.matches('.entry-grip'))return;
+    source=event.target.closest('[data-entry]');
+    event.dataTransfer.effectAllowed='move';
+    event.dataTransfer.setData('text/plain',source.dataset.entry);
+  };
+  editor.ondragover=event=>{
+    if(!source)return;
+    event.preventDefault();
+    const target=event.target.closest('[data-entry]');
+    clear();
+    if(target&&target!==source)target.classList.add(source.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING?'drag-after':'drag-before');
+  };
+  editor.ondragend=()=>{clear();source=null;};
+  editor.ondrop=event=>{
+    if(!source)return;
+    event.preventDefault();
+    const target=event.target.closest('[data-entry]');
+    clear();
+    if(!target||target===source)return;
+    const rows=[...editor.querySelectorAll('[data-entry]')];
+    const from=rows.indexOf(source),to=rows.indexOf(target);
+    const key=panel==='profile'?'contacts':panel;
+    const id=source.dataset.entry;
+    edit(r=>{
+      const items=model.sectionItems(r,key);
+      items.splice(to,0,items.splice(from,1)[0]);
+    });
+    root.querySelector('.editing [data-entry="'+CSS.escape(id)+'"] [data-action=fold-entry]')?.focus();
+  };
+}
 function moveEditorRow(kind,id,direction){
   const selector='[data-action="'+kind+'-up"]';
   const positions=new Map([...root.querySelectorAll(selector)].map(control=>
@@ -586,10 +658,11 @@ function guidePreview(){
   });
 }
 function inspectMaterial(id){
-  const visible=view.matchingItems(data.library,libraryFilter);
+  const visible=view.matchingItems(data.library,libraryFilter,data.drafts);
   const item=visible.find(e=>e.id===id)||visible[0];
   const detail=root.querySelector('.material-detail');
   detail.hidden=!item;
+  detail.scrollTop=0;
   const target=data.drafts.find(d=>!d.archived&&d.id===libraryFilter.target)||workingDraft();
   detail.innerHTML=item?view.materialDetail(item,data.drafts,'course',target?.id):'';
   updateMaterialAction();
@@ -604,6 +677,7 @@ function updateMaterialAction(){
   const section=root.querySelector('[data-bind=material-section]');
   if(section){
     section.disabled=!!linked;
+    section.closest('label').hidden=!!linked;
     section.value=linked?.key||model.destination(data.library.find(e=>e.id===button.dataset.id));
   }
   button.querySelector('span').textContent=linked?'查看稿中内容':'加入所选简历';
@@ -716,6 +790,28 @@ const sheetObserver=new ResizeObserver(entries=>{
     entry.target.style.setProperty('--sheet-scale',String(entry.contentRect.width/794));
   }
 });
+// Paginate visible thumbnails only. Reuse the first page when switching selection.
+const thumbnails=new WeakMap();
+const cardObserver=new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    if(!isIntersecting||!target.isConnected)continue;
+    cardObserver.unobserve(target);
+    const draft=data.drafts.find(r=>r.id===target.closest('[data-id]').dataset.id);
+    if(!draft||!hasPreviewContent(draft))continue;
+    try{
+      let cached=thumbnails.get(draft);
+      if(!cached||cached.updated!==draft.updated){
+        cached={updated:draft.updated,page:paginate(draft).pages.firstElementChild};
+        thumbnails.set(draft,cached);
+      }
+      target.replaceChildren(cached.page.cloneNode(true));
+    }catch{/* Keep the document icon if a thumbnail cannot be rendered. */}
+  }
+});
+function watchDraftList(){
+  cardObserver.disconnect();
+  root.querySelectorAll('.record-thumb').forEach(t=>cardObserver.observe(t));
+}
 function sampleResume(){
   const sample=model.draft('示例',{...model.emptyProfile(),name:'林知夏',school:'示例大学',major:'数字媒体设计',grade:'2023.09 – 2027.06',degree:'本科',gpa:'3.8 / 4.0',rank:'5 / 96',courses:'交互设计、用户研究、信息可视化',target:'产品设计实习生',contact:'contact@example.com',links:'portfolio.example.com'},[
     {title:'校设计协会 · 视觉设计组',text:'参与招新活动的视觉设计，整理报名流程，为社团制作招新海报、报名指南和现场指引。'},
@@ -777,6 +873,7 @@ function paintTemplates(){
         hint.className='fit-note';
         const warning=layout.warnings.length?layout.warnings.length+' 项排版提醒':
           layout.count>1&&layout.lastFill<.3?'末页内容较少':'';
+        hint.dataset.warning=warning;
         hint.textContent=[template.layout==='columns'?'双栏':'单栏','末页正文占高约 '+Math.round(layout.lastFill*100)+'%',warning].filter(Boolean).join(' · ');
         if(warning)hint.classList.add('attention');
         card.append(hint);
@@ -785,6 +882,32 @@ function paintTemplates(){
     sheetObserver.observe(sheet);
   });
   const bar=root.querySelector('.compare-pages');
+  if(bar){
+    root.querySelector('.shared-fit')?.remove();
+    const cards=[...root.querySelectorAll('.template-card')];
+    for(const card of cards){
+      card.querySelector('.applied-label')?.remove();
+      if(source?.template===card.dataset.id)card.querySelector('.sheet-count').insertAdjacentHTML('afterend','<span class="applied-label">当前模板</span>');
+    }
+    const hints=cards.map(c=>c.querySelector('.fit-note'));
+    const common=hints[0]?.dataset.warning;
+    if(hints.length>1&&common==='末页内容较少'&&hints.every(h=>h?.dataset.warning===common)){
+      const message=document.createElement('small');
+      message.className='fit-note shared-fit attention';
+      message.textContent='这些版式的末页内容都较少，可切到末页对比。';
+      root.querySelector('.template-grid').before(message);
+      for(const h of hints){
+        h.textContent=h.textContent.split(' · ').slice(0,2).join(' · ');
+        h.classList.remove('attention');
+      }
+    }else if(hints.length>1&&hints[0]&&hints.every(h=>h?.textContent===hints[0].textContent)){
+      const message=hints[0];
+      hints.forEach(h=>h.remove());
+      message.classList.add('shared-fit');
+      message.textContent='全部版式 · '+message.textContent;
+      root.querySelector('.template-grid').before(message);
+    }
+  }
   if(!bar)return;
   const count=Math.max(0,...stacks.map(s=>s.pages.length));
   bar.hidden=count<2;
@@ -835,6 +958,46 @@ function drawComparison(){
   toggle.textContent=expanded?(desktop?'查看整页':'适应宽度'):'放大';
   toggle.setAttribute('aria-pressed',String(expanded));
 }
+function compareLayouts(){
+  const source=selectedDraft(),choices=allTemplates();
+  const primary=choices.find(t=>t.id===source?.template)||gallery()[0]||choices[0];
+  const alternate=gallery().find(t=>t.id!==primary.id)||choices.find(t=>t.id!==primary.id);
+  const options=choices.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+  const caption=source&&hasPreviewContent(source)?source.name||'未命名简历':'示例简历';
+  openDialog('并排比较版式 · '+esc(caption),`<div class="layout-pair">
+    <div class="pair-tools">${['左','右'].map(side=>`<label>${side}侧模板<select aria-label="${side}侧模板">${options}</select><span></span></label>`).join('')}</div>
+    <div class="pair-pages" tabindex="0" aria-label="同步滚动两份预览"><div></div><div></div></div>
+    <div class="pair-tools">${['左','右'].map(side=>`<button class="button outline">预览${side}侧模板 ${icon('arrow',16)}</button>`).join('')}</div></div>`,true);
+  const selects=[...dialog.querySelectorAll('.pair-tools select')];
+  const pages=dialog.querySelector('.pair-pages');
+  pages.redraw=()=>{
+    const top=pages.scrollTop;
+    draw();
+    pages.scrollTop=top;
+  };
+  const buttons=dialog.querySelectorAll('.pair-tools button');
+  selects[0].value=primary.id;selects[1].value=alternate.id;
+  function draw(){
+    pages.scrollTop=0;
+    selects.forEach((el,i)=>{
+      const template=choices.find(t=>t.id===el.value);
+      for(const option of el.options)option.disabled=option.value===selects[1-i].value;
+      const pane=pages.children[i];
+      try{
+        const layout=layoutFor(source,template);
+        showPages(pane,layout);
+        el.nextElementSibling.textContent=layout.count+' 页';
+        buttons[i].disabled=false;
+        buttons[i].onclick=()=>showTemplate(template);
+      }catch{
+        pane.textContent='无法预览，请切换模板。';
+        el.nextElementSibling.textContent='';buttons[i].disabled=true;
+      }
+    });
+  }
+  for(const el of selects)el.onchange=draw;
+  draw();
+}
 function showTemplate(template, imported=false) {
   pendingTemplate=template;
   const source=selectedDraft();
@@ -849,7 +1012,7 @@ function showTemplate(template, imported=false) {
 }
 function versionOwner(){
   if(page!=='home')return current();
-  const id=root.querySelector('.version-index [aria-pressed=true]')?.dataset.id;
+  const id=root.querySelector('.version-detail')?.dataset.id;
   return data.drafts.find(r=>r.id===id);
 }
 function showHistory() {
@@ -1050,7 +1213,7 @@ async function deleteRecord(id){
     if(!data.drafts.length)Object.assign(filter,{query:'',archived:false});
   }else{
     if(libraryDraft?.id===id)libraryDraft=null;
-    if(data.library.length<2)Object.assign(libraryFilter,{type:'',query:''});
+    if(data.library.length<2)Object.assign(libraryFilter,{type:'',query:'',usage:''});
   }
   render();
   root.querySelector(draft?'.filter-tab[aria-pressed=true],[data-action=blank]':'#library-search,[data-action=library-new]')?.focus({preventScroll:true});
@@ -1074,7 +1237,7 @@ async function applyTrash(ids,purge){
     Object.assign(filter,{query:'',archived:!!restored.archived,selected:restored.id});
     if(!restored.archived)selectWorkingDraft(restored.id);
   }
-  if(!purge&&changes.library)Object.assign(libraryFilter,{type:'',query:''});
+  if(!purge&&changes.library)Object.assign(libraryFilter,{type:'',query:'',usage:''});
   render();
   notify((purge?'已永久删除 ':'已恢复 ')+completed.length+' 条记录'+(selected.length>completed.length?'，跳过 '+(selected.length-completed.length)+' 条冲突':''));
 }
@@ -1117,6 +1280,8 @@ function focusPanel(key,selector){
   panel=key;
   render();
   const field=root.querySelector(selector) || root.querySelector('.editing input,.editing textarea,.editing button');
+  const group=field?.closest('.folded');
+  if(group)foldEntry(group,false);
   field?.focus({preventScroll:true});
   field?.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 }
@@ -1204,7 +1369,13 @@ const actions={
     });
     const list=root.querySelector('#draft-list');
     list.innerHTML=view.draftRows(data.drafts,filter);
+    watchDraftList();
     reveal(list);
+  },
+  'reset-library'(){
+    Object.assign(libraryFilter,{type:'',query:'',usage:''});
+    render();
+    root.querySelector('#library-search')?.focus();
   },
   'library-type'(id){
     if(libraryFilter.type===id)return;
@@ -1264,6 +1435,7 @@ const actions={
     filter.selected=id;
     const list=root.querySelector('#draft-list');
     list.innerHTML=view.draftRows(data.drafts,filter);
+    watchDraftList();
     list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
   },
   rename(id){
@@ -1427,7 +1599,7 @@ const actions={
       return;
     }
     affected.forEach(draft=>recordEdit(draft));
-    libraryFilter.query='';
+    libraryFilter.query=libraryFilter.usage='';
     if(libraryFilter.type)libraryFilter.type=entry.type;
     closeDialog();render();
     if(affected.length)notify('已同步 '+affected.length+' 份简历，修改前的版本已保留。');
@@ -1490,6 +1662,7 @@ const actions={
     const {name,layout,color,size,leading}=model.templates[0];
     downloadBlob(new Blob([JSON.stringify({schema:1,name,layout,color,size,leading},null,2)],{type:'application/json'}),'简历模板示例.json');
   },
+  'compare-layouts':compareLayouts,
   'confirm-import'(){templateGroup='custom';data.custom.push(pendingTemplate);save();closeDialog();render();},
   'template-zoom'(){
     comparison.expanded=!comparison.expanded;
@@ -1534,7 +1707,9 @@ const actions={
   'row-add'(key){
     const item=model.row(key);
     edit(r=>r.rows[key].push(item));
-    root.querySelector('[data-bind="row:'+item.id+':title"]')?.focus();
+    const field=root.querySelector('[data-bind="row:'+item.id+':title"]');
+    field?.closest('.editor-group')?.classList.add('just-added');
+    field?.focus();
   },
   'row-up'(id){moveEditorRow('row',id,-1);},
   'row-down'(id){moveEditorRow('row',id,1);},
@@ -1580,10 +1755,18 @@ const actions={
     const diff=model.differences(v.content,owner),changes=diff.sections;
     const matchLabel=m=>m&&!m.ruleVersion?'旧版分析，请重新评估':m?.assessable===false?'暂无法评估':m?`覆盖率 ${Number(m.score)}% · ${esc(m.text.slice(0,70))}${m.text.length>70?'…':''}`:'未分析';
     const difference=changes.includes('岗位匹配')?`<p>当前稿　${matchLabel(owner.match)}<br>历史稿　${matchLabel(v.content.match)}</p>`:'';
-    openDialog('历史版本',`<p>${changes.length?'与当前稿有差异的内容包括 '+changes.join('、'):'内容与当前稿一致。'}</p>${difference}<p>${model.dateLabel(v.at)}　${esc(v.note)}</p>${view.textChanges(v.content,owner,'历史版本','当前稿',diff)}<div class="preview-scroll dialog-preview" id="version-preview"></div>
+    openDialog('历史版本',`<div class="version-switch"><button aria-pressed="true">内容差异</button><button aria-pressed="false">历史版式</button></div>
+      <div class="version-reading"><div class="version-text"><p>${changes.length?'与当前稿有差异的内容包括 '+changes.join('、'):'内容与当前稿一致。'}</p>${difference}<p>${model.dateLabel(v.at)}　${esc(v.note)}</p>${view.textChanges(v.content,owner,'历史版本','当前稿',diff)}</div><div class="preview-scroll dialog-preview" id="version-preview" hidden></div></div>
       ${owner.archived?'':'<fieldset class="restore-options"><legend>恢复正文与版式时</legend><label><input type="checkbox" id="restore-name"> 同时恢复稿件名称</label><label><input type="checkbox" id="restore-job"> 同时恢复求职方向和岗位分析</label></fieldset>'}
       <div class="dialog-actions">${button('返回记录',page==='home'?'close':'history',{kind:'outline'})}${owner.archived?'':button('恢复此版本','restore',{id,kind:'primary'})}</div>`,true);
-    showPages(dialog.querySelector('#version-preview'),paginate(v.content),0.82);
+    const paper=dialog.querySelector('#version-preview'),text=dialog.querySelector('.version-text');
+    const switches=dialog.querySelectorAll('.version-switch button');
+    switches.forEach((tab,i)=>tab.onclick=()=>{
+      for(const item of switches)item.setAttribute('aria-pressed',String(tab===item));
+      paper.hidden=!i;text.hidden=!!i;
+      paper.parentElement.scrollTop=0;
+      if(i)showPages(paper,paginate(v.content),.85);
+    });
   },
   restore(id){
     const r=versionOwner(),v=r.history.find(item=>item.id===id);
@@ -1601,7 +1784,7 @@ const actions={
   print:printPdf
 };
 document.addEventListener('keydown',event=>{
-  if(event.key!=='Escape')return;
+  if(event.key!=='Escape'||dialog.open)return;
   const menu=root.querySelector('.manage-menu[open]');
   if(menu){menu.open=false;menu.querySelector('summary').focus();}
 });
@@ -1611,6 +1794,11 @@ document.addEventListener('click',event=>{
   if(menu&&(!menu.contains(event.target)||action))menu.open=false;
   if(action && !action.disabled) {
     const kind=action.dataset.action;
+    if(kind==='fold-entry'){
+      const group=action.closest('[data-entry]');
+      foldEntry(group,!group.classList.contains('folded'));
+      return;
+    }
     if(kind==='row-remove' || kind==='entry-remove' || kind==='shape-remove'){
       const label=kind==='row-remove'?'移除这条记录？':kind==='entry-remove'?'从这份简历移除此经历？':'移除此图形？';
       confirmRemoval(action,label,()=>{
@@ -1630,7 +1818,11 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('focusin',event=>{
   if(event.target.dataset.bind!==lastEdit)lastEdit='';
-  if(page==='editor')markSelection();
+  if(page==='editor'){
+    const preview=root.querySelector('#editor-preview');
+    if(preview)delete preview.dataset.following;
+    markSelection();
+  }
 });
 document.addEventListener('input',event=>{
   const el=event.target,key=el.dataset.bind;
@@ -1638,8 +1830,8 @@ document.addEventListener('input',event=>{
     el.removeAttribute('aria-describedby');root.querySelector('#entry-error')?.remove();
   }
   if(el.hasAttribute('aria-invalid'))el.removeAttribute('aria-invalid');
-  if(el.id==='library-search'){
-    libraryFilter.query=el.value;
+  if(el.id==='library-search'||el.id==='library-usage'){
+    libraryFilter[el.id==='library-search'?'query':'usage']=el.value;
     root.querySelector('#library-list').innerHTML=view.libraryRows(data.library,data.drafts,libraryFilter);
     inspectMaterial();
     return;
@@ -1647,6 +1839,7 @@ document.addEventListener('input',event=>{
   if(el.id==='draft-search' || el.id==='draft-sort'){
     filter[el.id==='draft-search'?'query':'sort']=el.value;
     root.querySelector('#draft-list').innerHTML=view.draftRows(data.drafts,filter);
+    watchDraftList();
     return;
   }
   if(!key)return;
@@ -1831,6 +2024,7 @@ window.addEventListener('resize',()=>{
   if(page==='wizard')guidePreview();
   if(!dragging)refreshPreview(true);
   drawComparison();
+  if(dialog.open)dialog.querySelector('.pair-pages')?.redraw();
 });
 route();
 if(loaded.error)showSaveError(loaded.error);
