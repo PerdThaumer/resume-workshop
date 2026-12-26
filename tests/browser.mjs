@@ -119,6 +119,16 @@ try {
   await until(()=>js('document.querySelector(".brand img")?.naturalWidth>0'));
   await checkDesktop('first-desk','.wb-next button,.wb-choices button,.sidebar nav a,.wb-head button');
   await inspectScreen('workbench-empty');
+  await js(`(()=>{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.items.add(new File(['待确认'],'经历.txt'));
+    const area=document.querySelector('.workbench');
+    for(const type of ['dragover','drop'])area.dispatchEvent(new DragEvent(type,{dataTransfer}));
+  })()`);
+  await exists('.pickers button');
+  assert.equal(await js('document.querySelector(".pickers button").textContent'),'确认导入');
+  assert.ok(await js('document.querySelector(".utilities progress").hidden'));
+  await js('document.querySelector("#dialog").close()');
   await click('.wb-choices button');
   await exists('#template-preview');
   await action('close');
@@ -694,6 +704,25 @@ try {
   assert.ok(await js('document.querySelector("[data-action=export]").disabled'));
   await action('fix');
   assert.equal(await js('document.activeElement.dataset.bind'),'ep:contact');
+  await js('location.hash="workbench"');
+  await exists('.wb-switch select');
+  await js(`(()=>{
+    const s=document.querySelector('.wb-switch select');
+    s.selectedIndex=1;
+    s.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  assert.equal(await js('document.querySelector(".wb-copy h2").textContent'),'产品实习版');
+  await inspectScreen('switch');
+  const chosen=await js('document.querySelector(".wb-switch select").value');
+  await click('[data-wb=templates]');
+  await exists('#template-source');
+  assert.equal(await js('document.querySelector("#template-source").value'),chosen);
+  await js('location.hash="workbench"');
+  await exists('.wb-switch select');
+  assert.equal(await js('document.querySelector(".wb-switch select").value'),chosen);
+  await click('.wb-switch + h2 ~ .actions [data-action=open]');
+  await exists('#draft-heading');
+  assert.equal(await js('document.querySelector("#draft-heading").textContent'),'产品实习版');
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await exists('.compact-jump');
   for(const width of [320,390,768,1024]){

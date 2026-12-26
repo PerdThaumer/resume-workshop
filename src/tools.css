@@ -221,3 +221,58 @@
  .utilities .candidate-items :is(select,input:not([type]),textarea){border-radius:9px;padding:9px}
  .utilities .candidate-items textarea{min-height:136px}
 }
+.wb-switch{position:relative;display:inline-flex;align-items:center;gap:6px;color:white;font-size:14px;cursor:pointer;margin-bottom:12px;border-bottom:1px solid #ffffff70;padding-bottom:3px}
+.wb-switch::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-4px 3px 0 0}
+.wb-switch select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.wb-switch:focus-within{outline:2px solid white;outline-offset:4px}
+.workbench.receiving .wb-cover::after{content:"松开文件，确认后导入";position:absolute;inset:8px;display:grid;place-items:center;background:#103d68;color:white;border:2px dashed #badcff;border-radius:16px;pointer-events:none;font-size:21px}
+.wb-hint,.wb-stats button>svg:first-child{display:none}
+@media screen and (min-width:960px){
+ .app-shell .sidebar nav:has([href="#workbench"]){gap:clamp(3px,.6vw,12px)}
+ .app-shell .sidebar nav:has([href="#workbench"]) a{min-height:38px;border-radius:22px;padding-inline:clamp(10px,1vw,18px);font-weight:550}
+ .app-shell .sidebar nav a[aria-current]::before{display:none}
+ .app-shell .sidebar nav a:is(:hover,:focus-visible){background:#f2f5fa}
+ .app-shell .sidebar nav a[aria-current]{background:#e7f1ff;color:#075cc5;font-weight:700}
+ .app-shell .workbench .button,.app-shell .editor-heading .button{border-radius:24px}
+ .workbench .wb-top,.workbench .wb-lists{gap:clamp(18px,2vw,32px)}
+ .workbench .wb-cover,.workbench:has(.wb-choices) .wb-cover{background:linear-gradient(112deg,#102c5b 8%,#164572 56%,#166764);padding-inline:6%}
+ .workbench .wb-cover p{color:#dceaff;margin:10px 0 22px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+ .wb-hint{display:block;color:#d1e3f9;font-size:13px;line-height:1.6;margin-top:12px}
+ .wb-cover .wb-art{right:4%;width:35%;container-type:size}
+ .wb-cover .wb-sheet{width:min(95%,72cqh);left:auto;right:5%;top:9%;transform:rotate(5deg);box-shadow:0 10px 24px #04183742}
+ .wb-cover .wb-caption{bottom:8%;right:10%;color:#12336c;background:white;border:1px solid #d0ddef;box-shadow:0 4px 16px #0a245430;font-weight:650}
+ .workbench .wb-next{align-self:stretch;display:flex;flex-direction:column;justify-content:center;border-radius:18px;background:white;padding:clamp(14px,2vh,24px) clamp(16px,1.7vw,28px);border:1px solid var(--line);min-width:0}
+ .workbench .wb-next .wb-row{flex:1;padding-block:clamp(7px,1.2vh,15px)}
+ .wb-next .wb-row svg:first-child,.wb-lists .wb-row svg:first-child{background:#eaf3ff;color:#115db8;border-radius:12px}
+ .workbench .wb-next h2{font-size:19px}
+ .workbench .wb-stats{background:none;border:none;gap:14px;padding:0;margin:clamp(16px,2.6vh,28px) 0}
+ .workbench .wb-stats button{min-width:0;gap:9px;padding:clamp(14px,2.2vh,25px) 7%;border-radius:14px;border:1px solid var(--line);background:white}
+ .wb-stats button>svg:first-child{display:block;color:#2262be}
+ .wb-stats button svg{flex:none}
+ .wb-stats button:disabled svg:first-child{visibility:visible}
+ .wb-stats button:disabled svg:last-child{display:none}
+ .workbench .wb-stats button:enabled:hover,.workbench .wb-choices button:is(:hover,:focus-visible){border-color:#96b9ed;background:#f8fbff}
+ .wb-choices button .wb-mini{border:1px solid #dae2ed;box-shadow:0 3px 9px #0c173517}
+ .workbench .wb-choices button{gap:clamp(12px,1.3vw,22px)}
+ .workbench .wb-choices button small{line-height:1.6}
+ .workbench .wb-lists section{min-width:0}
+ .app-shell .workspace-editor .module-nav{background:#f8fafd}
+ .app-shell .workspace-editor .module-nav button{border-radius:10px}
+ .app-shell .workspace-editor .module-nav button[aria-current=true]{color:#075cc5;background:#e5f0ff;box-shadow:inset 0 0 0 1px #bcd9ff}
+ .workspace-editor .editing :is(input:not([type=checkbox],[type=radio]),textarea,select){border-radius:10px}
+ .workspace-editor .editing :is(input,textarea,select):focus-visible{border-color:#3173ca;outline:3px solid #d5e7ff;outline-offset:0}
+ .workspace-editor .preview-toolbar .actions{border-radius:22px;background:white;padding-inline:8px;border:1px solid var(--line)}
+}
+@media screen and (min-width:960px) and (max-height:740px){
+ .workbench .wb-next .wb-row{padding-block:6px}
+ .workbench .wb-next{padding-block:12px}
+ .workbench .wb-cover{padding-block:16px}
+ .workbench .wb-cover p{margin:7px 0 14px}
+ .wb-switch{margin-bottom:7px}
+}
+@media screen and (min-width:960px) and (prefers-reduced-motion:no-preference){
+ .workbench .wb-art:is(:hover,:focus-visible) .wb-sheet{transform:translateY(-5%) rotate(0)}
+ .workbench .wb-choices button:is(:hover,:focus-visible) .wb-mini{translate:0 -4px}
+ .workbench .wb-row:is(:hover,:focus-visible) svg:last-child{translate:3px}
+ .wb-stats button,.app-shell .sidebar nav a,.wb-choices button{transition:background-color .18s,color .18s,border-color .18s}
+}

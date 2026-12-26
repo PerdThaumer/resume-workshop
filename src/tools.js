@@ -130,7 +130,7 @@ export function mount(ctx){
 
 
 
-function imports(ctx){
+function imports(ctx,staged=[]){
   const p=panel(ctx,'导入材料',`<p>支持 PDF、Word（.docx）、图片、文本和表格（CSV）。每次最多 40 个文件，单个 8 MB，共 32 MB。扫描版 PDF 识别前 8 页。</p>
     <p>文件将传至${session.lan?'局域网服务所在电脑':'本机服务'}解析。默认仅保存文字，确认前不会发送给模型。</p>
     ${session.id?'<label class="keep-source"><input type="checkbox"> 同时在账号内加密保留原文件</label>':''}
@@ -179,7 +179,10 @@ function imports(ctx){
   p.ondragover=e=>{e.preventDefault();p.classList.add('dragging');};
   p.ondragleave=()=>p.classList.remove('dragging');
   p.ondrop=e=>{e.preventDefault();p.classList.remove('dragging');pick(false,e.dataTransfer.files);};
-  p.querySelector('.pickers').append(btn('选择文件',()=>pick(false),'primary'),btn('选择文件夹',()=>pick(true)));
+  if(staged.length){
+    p.querySelector('.drop-input').textContent=staged[0].name+' · 共 '+staged.length+' 个文件';
+    zone.append(btn('确认导入',()=>pick(false,staged),'primary','upload'));
+  }else zone.append(btn('选择文件',()=>pick(false),'primary'),btn('选择文件夹',()=>pick(true)));
 }
 function reviewFiles(ctx,job){
   const p=panel(ctx,'核对提取文字',`<p>取消勾选可排除文件。可以先删去隐私内容，再决定是否发送。</p>

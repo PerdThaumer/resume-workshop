@@ -151,7 +151,8 @@ function route() {
   if(page==='templates')templateGroup='general';
   if(page==='templates'){
     const latest=data.drafts.filter(r=>!r.archived).sort((a,b)=>b.updated.localeCompare(a.updated))[0];
-    templateSource=oldPage==='editor'?activeId:(latest && hasPreviewContent(latest)?latest.id:'');
+    const requested=data.drafts.find(r=>r.id===id&&!r.archived);
+    templateSource=requested?.id??(oldPage==='editor'?activeId:(latest && hasPreviewContent(latest)?latest.id:''));
   }
   window.scrollTo(0,0);
   render();
