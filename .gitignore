@@ -7,6 +7,7 @@ coverage/
 *.pdf
 !tests/fixtures/ocr-sample.pdf
 .data/
+.workshop-port
 *.docx
 *.key
 *.pem

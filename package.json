@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test tests/model.test.js tests/api.test.js tests/tools.test.js",
+    "test": "node --test tests/model.test.js tests/api.test.js tests/tools.test.js tests/launch.test.js",
     "test:browser": "node tests/browser.mjs",
     "lan": "node server.mjs --lan"
   },

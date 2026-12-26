@@ -137,7 +137,13 @@ function imports(ctx,staged=[]){
     <div class="actions wrap pickers"></div><progress hidden></progress><ul></ul>`);
   const progress=p.querySelector('progress'),list=p.querySelector('ul');
   const abort=new AbortController();
-  ctx.dialog.addEventListener('close',()=>abort.abort(),{once:true});
+  // A queued close from a previous panel can arrive after this dialog reopens.
+  function cancelImport(){
+    if(ctx.dialog.open&&p.isConnected)return;
+    ctx.dialog.removeEventListener('close',cancelImport);
+    abort.abort();
+  }
+  ctx.dialog.addEventListener('close',cancelImport);
   function pick(folder,dropped){
     if(p.querySelector('.pickers button').disabled)return;
     const picker=document.createElement('input');

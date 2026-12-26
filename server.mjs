@@ -8,18 +8,20 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {spawn} from 'node:child_process';
 import {setTimeout as wait} from 'node:timers/promises';
 
-const port = Number(process.env.PORT || 4173);
 const lan=process.argv.includes('--lan');
-const host=lan?'0.0.0.0':'127.0.0.1';
-const hosts=new Set(['127.0.0.1:'+port]);
-if(lan){
-  const {networkInterfaces}=await import('node:os');
-  for(const net of Object.values(networkInterfaces()).flat()){
-    if(net.family==='IPv4'&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(net.address))hosts.add(net.address+':'+port);
-  }
-  console.log('仅限可信局域网，HTTP 未加密',Array.from(hosts,h=>'http://'+h));
+const remember=!process.env.PORT&&!lan;
+const saved=remember?await readFile('.workshop-port','utf8').catch(e=>{
+  if(e.code!=='ENOENT')throw e;
+  return '';
+}):'';
+let port=Number(process.env.PORT||saved.trim()||4173);
+if(!Number.isInteger(port)||port<1||port>65535){
+  console.error('端口无效，请检查 PORT 或 .workshop-port。');
+  process.exit(1);
 }
-const origin = `http://${host}:${port}`;
+const host=lan?'0.0.0.0':'127.0.0.1';
+const hosts=new Set();
+const instance=createHash('sha256').update(JSON.stringify([import.meta.url,lan,process.env.WORKSHOP_DB])).digest('hex');
 const assets = new Map([
   ['/src/interview.js',['src/interview.js','text/javascript']],
   ['/src/services.js',['src/services.js','text/javascript']],
@@ -135,13 +137,16 @@ async function pdf(req,res) {
   }
 }
 
-const api=createApi(origin,port,{lan});
-http.createServer(async (req,res) => {
+let api;
+const server=http.createServer(async (req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   if (!hosts.has(req.headers.host)) {res.writeHead(403).end(); return;}
+  if(req.url==='/instance'&&req.method==='HEAD'&&req.socket.remoteAddress==='127.0.0.1'){
+    res.writeHead(200,{'X-Workshop-Instance':instance}).end();return;
+  }
   req.site='http://'+req.headers.host;
   if(lan&&req.url==='/pdf'){
     req.url='/api/pdf';
@@ -160,4 +165,50 @@ http.createServer(async (req,res) => {
     if(req.headers['if-none-match']===etag){res.writeHead(304).end();return;}
     res.end(body);
   } catch {res.end();}
-}).listen(port,host,() => console.log(`简历工坊已启动：${origin}`));
+});
+
+const {networkInterfaces}=await import('node:os');
+function start(){
+  const address='http://127.0.0.1:'+port;
+  function showAddresses(){
+    console.log('本机访问：'+address);
+    if(lan)console.log('仅限可信局域网，HTTP 未加密',Array.from(hosts,h=>'http://'+h));
+    if(process.platform==='win32'&&process.argv.includes('--open')&&process.env.WORKSHOP_NO_OPEN!=='1'){
+      const opener=spawn('explorer.exe',[address+'/'],{windowsHide:true,stdio:'ignore'});
+      opener.on('error',()=>console.warn('请在浏览器中打开上方地址。'));
+      opener.unref();
+    }
+  }
+  hosts.clear();
+  hosts.add('127.0.0.1:'+port);
+  if(lan)for(const net of Object.values(networkInterfaces()).flat()){
+    if(net.family==='IPv4'&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(net.address))hosts.add(net.address+':'+port);
+  }
+  async function failed(error){
+    server.off('listening',ready);
+    if(error.code!=='EADDRINUSE'){
+      console.error('无法启动简历工坊：',error.message);
+      process.exitCode=1;return;
+    }
+    const other=await fetch(address+'/instance',{method:'HEAD',redirect:'error',signal:AbortSignal.timeout(1200)}).catch(()=>null);
+    if(other?.headers.get('X-Workshop-Instance')===instance){
+      console.log('简历工坊已在运行，可关闭这个重复启动的窗口。');
+      showAddresses();return;
+    }
+    if(remember&&!saved&&port<4183){
+      console.log(port+' 端口已被占用，尝试 '+(port+1));
+      port++;start();return;
+    }
+    console.error(port+' 端口已被占用。为避免切换数据，请关闭冲突的服务后重试，或明确设置 PORT 使用其他端口。');
+    process.exitCode=1;
+  }
+  function ready(){
+    server.off('error',failed);
+    api=createApi('http://'+host+':'+port,port,{lan});
+    if(remember&&!saved)writeFile('.workshop-port',String(port),{flag:'wx'}).catch(()=>console.warn('未能记住端口，请保存以下访问地址。'));
+    console.log('简历工坊已启动，请保持此窗口开启。');
+    showAddresses();
+  }
+  server.once('error',failed).once('listening',ready).listen(port,host);
+}
+start();
