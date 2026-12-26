@@ -102,7 +102,7 @@ export function organize(entry) {
   return [raw,...additions].filter(Boolean).join('。') + '。';
 }
 export function resumeEntry(item, text=organize(item)) {
-  return {id:uid(), source:item.id, title:item.title.trim() || types[item.type], text, raw:item.raw, confirmed:true};
+  return {id:uid(), source:item.id, ...(item.importId?{importId:item.importId,sourceFile:item.sourceFile,sourceQuote:item.sourceQuote}:{}), title:item.title.trim() || types[item.type], text, raw:item.raw, confirmed:true};
 }
 export function snapshot(resume, note='') {
   const {history, ...draftContent} = resume;

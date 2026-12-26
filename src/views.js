@@ -173,6 +173,7 @@ export function materialDetail(item,drafts,type='course'){
   const changed=organized.replace(/。$/,'')!==item.raw.trim().replace(/[。！？.!?；;]+$/,'');
   return `<h2>${esc(item.title||types[item.type])}</h2>
     <h3>${changed?'整理稿':'经历正文'}</h3><p>${esc(changed?organized:item.raw)}</p>
+    ${evidence(item)}
     ${changed?`<details><summary>对照原始记录</summary><p>${esc(item.raw)}</p></details>`:''}
     ${active.length?input('选取简历','material-draft',active[0].id,{options:Object.fromEntries(active.map(d=>[d.id,d.name||'未命名简历']))}):''}
     ${button(active.length?'在所选简历中使用':'用这段经历新建简历','use-material',{id:item.id,kind:'primary',symbol:'arrow'})}`;
@@ -273,6 +274,9 @@ function moduleNavigation(r,panel){
     return `<button type="button" data-action="panel" data-id="${key}" aria-current="${key===panel}">${icon(panelIcons[key]||key,17)}${panels[key]}${(key==='entries'||r.rows[key])&&key!=='education'&&key!=='internship'?'<small>'+(total||'')+'</small>':''}</button>`;
   }).join('')}</div>`).join('');
 }
+function evidence(item){
+  return item.sourceFile||item.sourceQuote?`<details class="import-evidence"><summary>查看来源依据</summary><p>${esc(item.sourceFile||'')}</p><p class="raw-text">${esc(item.sourceQuote||'')}</p></details>`:'';
+}
 function rowsEditor(r,key){
   const items=r.rows[key];
   const fields=Object.entries(groups[key]);
@@ -281,7 +285,7 @@ function rowsEditor(r,key){
     <div class="section-head"><h3>${addLabels[key]} ${i+1}</h3><div class="actions">
       ${items.length>1?button('上移','row-up',{id:item.id,kind:'text',disabled:!i})+button('下移','row-down',{id:item.id,kind:'text',disabled:i===items.length-1}):''}
       ${button('移除','row-remove',{id:item.id,kind:'text'})}</div></div>
-    ${fields.map(([field,label])=>input(label,'row:'+esc(item.id)+':'+field,item[field],{
+    ${evidence(item)}${fields.map(([field,label])=>input(label,'row:'+esc(item.id)+':'+field,item[field],{
       area:field==='text'&&key!=='contacts',placeholder:field==='title'?example[key]:field==='date'?'2025.09 – 2026.06':''
     })).join('')}</section>`).join('')+
     (!items.length&&key!=='contacts'&&key!=='education'?'<p class="muted">可分别填写'+fields.map(([,label])=>label).join('、')+'，留空的内容会自动省略。</p>':'')+
@@ -312,7 +316,7 @@ export function editorView(r,panel,undo,allTemplates,redo) {
     `<div class="education-link"><div><h3>教育背景</h3><p>${esc([r.profile.school,r.profile.major,r.profile.grade].filter(Boolean).join(' · ') || '学校、专业和毕业时间')}</p></div>${button('编辑','panel',{id:'education',symbol:'pencil',kind:'text'})}</div>`;
   if (panel==='entries') content=r.entries.map((e,i)=>`<section class="editor-group" data-entry="${esc(e.id)}"><div class="section-head"><h3>经历 ${i+1}</h3><div class="actions">${button('上移','entry-up',{id:e.id,kind:'text',disabled:i===0})}${button('下移','entry-down',{id:e.id,kind:'text',disabled:i===r.entries.length-1})}${button('移除','entry-remove',{id:e.id,kind:'text'})}</div></div>
     ${input('经历名称','entry:'+e.id+':title',e.title)}${input('简历正文','entry:'+e.id+':text',e.text,{area:true})}
-    ${e.raw?`<details><summary>查看原话</summary><p class="raw-text">${esc(e.raw)}</p></details>`:''}
+    ${evidence(e)}${e.raw?`<details><summary>查看原话</summary><p class="raw-text">${esc(e.raw)}</p></details>`:''}
     ${!e.confirmed?button('确认此段内容','entry-confirm',{id:e.id,kind:'outline'}):''}</section>`).join('')+`<div class="actions">${button('添加条目','entry-add',{kind:'outline',symbol:'plus'})}${button('从经历库选','reuse',{kind:'text'})}</div>`;
   if (panel==='education') content=input('学校','ep:school',r.profile.school)+'<div class="form-grid">'+
     ['major','degree','gpa','rank'].map(key=>input(fields[key],'ep:'+key,r.profile[key],{placeholder:{gpa:'3.8 / 4.0',rank:'5 / 120'}[key]})).join('')+'</div>'+

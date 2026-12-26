@@ -276,3 +276,26 @@
  .workbench .wb-row:is(:hover,:focus-visible) svg:last-child{translate:3px}
  .wb-stats button,.app-shell .sidebar nav a,.wb-choices button{transition:background-color .18s,color .18s,border-color .18s}
 }
+.wb-queue:not(:empty){display:flex;align-items:center;background:#e7f1ff;border-radius:12px;padding:4px 12px;margin-bottom:14px}
+.utilities .job-filter{display:grid;grid-template-columns:minmax(0,1fr) 132px;gap:10px}
+.utilities .job-row{display:flex;align-items:center;flex-wrap:wrap;padding:12px 0}
+.utilities .job-row span{flex:1;min-width:140px;font-size:15px}
+.utilities .job-row small{flex-basis:100%;color:#904719}
+.utilities .job-row .button{min-height:34px;padding:7px 12px;font-size:14px}
+.utilities .job-list{max-height:36vh;overflow:auto}
+.utilities.match-pane p select{display:inline-block;width:min(340px,50%);margin:0 12px 0 6px}
+.import-evidence{padding:10px 0;color:#435475;overflow-wrap:anywhere}
+.import-evidence summary{color:var(--blue);cursor:pointer}
+.import-evidence p{margin:6px 0;line-height:1.6}
+@media screen and (min-width:960px) and (max-width:1180px){
+ .workbench .wb-head .button{padding-inline:12px;font-size:14px}
+ .workbench .wb-stats button{padding-inline:12px;gap:5px}
+}
+
+.wb-queue:not(:empty){flex-wrap:wrap}
+.wb-queue .button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.wb-queue .button svg{flex:none}
+#dialog:has(.job-filter){width:min(840px,92vw)}
+.utilities .job-row small{overflow-wrap:anywhere}
+.utilities .job-row span{overflow-wrap:anywhere}
+.workbench .wb-stats button span{line-height:1.35}

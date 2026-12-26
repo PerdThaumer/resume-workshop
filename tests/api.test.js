@@ -30,6 +30,29 @@ test('账号隔离、版本冲突、注销全部会话和 AI 请求边界',async
   const file={name:'经历.txt',data:Buffer.from('活动策划').toString('base64')};
   const {cookie:ignored,...sourceFile}=await call('parse',{id,file,keep:true},first);
   const otherId=(await call('session',{},other)).id;
+  const batch=await call('jobs',{id,op:'start',keep:true,files:[{...file,path:'社团/经历.txt'},{...file,name:'错误.docx'}]},first);
+  const job=batch.id;
+  const settle=async()=>{
+    for(let i=0;i<100;i++){
+      const result=await call('jobs',{id,op:'read',job},second);
+      if(result.state!=='running')return result;
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    assert.fail('导入未完成');
+  };
+  const partial=await settle();
+  assert.equal(partial.done,1);
+  assert.equal(partial.failed,1);
+  assert.equal(partial.files[0].name,'社团/经历.txt');
+  assert.equal(partial.files[0].text,'活动策划');
+  assert.ok(partial.files[0].source);
+  assert.match(partial.errors[0],/错误.docx/);
+  await call('jobs',{id:otherId,op:'read',job},other,400);
+  assert.deepEqual((await call('jobs',{id:otherId,op:'list'},other)).jobs,[]);
+  await call('jobs',{id,op:'retry',job},second);
+  assert.equal((await settle()).files[0].source,partial.files[0].source);
+  await call('jobs',{id,op:'remove',job},first);
+  await call('jobs',{id,op:'read',job},first,400);
   await call('source',{id:otherId,source:sourceFile.source},other,404);
   const download=await fetch(origin+'/api/source',{method:'POST',headers:{Origin:origin,Cookie:second,'Content-Type':'application/json'},body:JSON.stringify({id,source:sourceFile.source})});
   assert.equal(await download.text(),'活动策划');
@@ -95,4 +118,34 @@ test('局域网要求登录，拒绝跨来源，Ollama 无密钥且模型标签�
   assert.equal(result.status,200);
   assert.match(sent.url,/127\.0\.0\.1:11434/);
   assert.equal(sent.options.headers.Authorization,undefined);
+});
+
+test('后台模型汇总经确认启动，刷新后可取回结果，访客互相隔离',async t=>{
+  const request=globalThis.fetch;
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    calls++;
+    assert.ok(opts.body.includes('访谈'));
+    return Response.json({choices:[{message:{content:JSON.stringify({profile:{name:'林同学'},items:[{kind:'course',title:'活动',text:'访谈'}]})}}]});
+  });
+  let api;
+  const server=createServer((req,res)=>api(req,res));
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const origin='http://127.0.0.1:'+server.address().port;
+  api=createApi(origin,0,{file:':memory:'});
+  const auth={job:'job-a',guest:'a'.repeat(64)};
+  const call=async(path,body,status=200)=>{
+    const r=await request(origin+'/api/'+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({...auth,...body})});
+    assert.equal(r.status,status);return r.json();
+  };
+  assert.equal((await call('jobs',{op:'list'})).summaries.length,0);
+  assert.equal(calls,0);
+  await call('extract',{provider:'Ollama',model:'test',files:[{name:'报告.txt',status:'parsed',extracted_text:'访谈'}]});
+  await call('jobs',{op:'candidate',guest:'b'.repeat(64)},400);
+  const result=await call('jobs',{op:'candidate'});
+  assert.equal(result.candidate.items[0].text,'访谈');
+  assert.equal(calls,1);
+  await call('jobs',{op:'forget'});
+  await call('jobs',{op:'candidate'},400);
 });

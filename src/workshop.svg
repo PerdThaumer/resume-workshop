@@ -1,1 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="workshop-mark" role="img" aria-label="简历工坊" width="1024" height="1024" viewBox="17 17 74 74"><rect x="17" y="17" width="74" height="74" rx="18" fill="#E4ECFF"/><path fill="#203B9B" fill-rule="evenodd" d="M26 65V46Q26 42 30 42H78Q82 42 82 46V65Z"/><path fill="#FFFFFF" fill-rule="evenodd" d="M30 60L24 39Q23.4 36.8 25.6 36.2L48 30L56 60Z"/><path fill="#20355B" fill-rule="evenodd" d="M30 60L24 39Q23.4 36.8 25.6 36.2L32 34.5L39 60Z"/><path fill="#FFFFFF" fill-rule="evenodd" d="M52 60L60 30L82.4 36.2Q84.6 36.8 84 39L78 60Z"/><path fill="#F6D6C1" fill-rule="evenodd" d="M69 36L80 39L78.5 44L68 41Z"/><path fill="#BAC8E7" fill-rule="evenodd" d="M36 33L43 31H65L72 33V58H36Z"/><path fill="#FFFFFF" fill-rule="evenodd" d="M38 58V29Q38 26 41 26H67Q70 26 70 29V58Z"/><path fill="#2B50CE" fill-rule="evenodd" d="M47 30A3.5 3.5 0 1 0 47 37A3.5 3.5 0 1 0 47 30 M41.5 42Q42 38.5 47 38.5Q52 38.5 52.5 42Z M56 32H66V35H56Z"/><path fill="#91A8D7" fill-rule="evenodd" d="M56 38H64V41H56Z M42 46H66V49H42Z"/><path fill="#1D3BC1" fill-rule="evenodd" d="M25 60H83L82 74Q81.5 79 76 79H32Q26.5 79 26 74Z"/><path fill="#315AE7" fill-rule="evenodd" d="M24 55Q23.8 52 27 52H41C44 52 44 55 47 55H81Q84.2 55 84 58L82 73Q81.5 78 76 78H32Q26.5 78 26 73Z"/><path fill="#FFFFFF" fill-rule="evenodd" d="M33 63L36 61.5V70.5L33 72Z M37.7 62L40.7 60.5V69.5L37.7 71Z M42.4 61L45.4 59.5V68.5L42.4 70Z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" class="workshop-mark" role="img" aria-label="简历工坊" width="1024" height="1024" viewBox="21 19.5 66 66">
+  <path fill="#203B9B" fill-rule="evenodd" d="M26 65V46Q26 42 30 42H78Q82 42 82 46V65Z"/>
+  <path fill="#FFFFFF" stroke="#9CAFD2" stroke-width="1.35" stroke-linejoin="round" fill-rule="evenodd" d="M30 60L24 39Q23.4 36.8 25.6 36.2L48 30L56 60Z"/>
+  <path fill="#20355B" fill-rule="evenodd" d="M30 60L24 39Q23.4 36.8 25.6 36.2L32 34.5L39 60Z"/>
+  <path fill="#FFFFFF" stroke="#9CAFD2" stroke-width="1.35" stroke-linejoin="round" fill-rule="evenodd" d="M52 60L60 30L82.4 36.2Q84.6 36.8 84 39L78 60Z"/>
+  <path fill="#F6D6C1" fill-rule="evenodd" d="M69 36L80 39L78.5 44L68 41Z"/>
+  <path fill="#BAC8E7" fill-rule="evenodd" d="M36 33L43 31H65L72 33V58H36Z"/>
+  <path fill="#FFFFFF" stroke="#9CAFD2" stroke-width="1.35" stroke-linejoin="round" fill-rule="evenodd" d="M38 58V29Q38 26 41 26H67Q70 26 70 29V58Z"/>
+  <path fill="#2B50CE" fill-rule="evenodd" d="M47 30A3.5 3.5 0 1 0 47 37A3.5 3.5 0 1 0 47 30 M41.5 42Q42 38.5 47 38.5Q52 38.5 52.5 42Z M56 32H66V35H56Z"/>
+  <path fill="#91A8D7" fill-rule="evenodd" d="M56 38H64V41H56Z M42 46H66V49H42Z"/>
+  <path fill="#1D3BC1" fill-rule="evenodd" d="M25 60H83L82 74Q81.5 79 76 79H32Q26.5 79 26 74Z"/>
+  <path fill="#315AE7" fill-rule="evenodd" d="M24 55Q23.8 52 27 52H41C44 52 44 55 47 55H81Q84.2 55 84 58L82 73Q81.5 78 76 78H32Q26.5 78 26 73Z"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M33 63L36 61.5V70.5L33 72Z M37.7 62L40.7 60.5V69.5L37.7 71Z M42.4 61L45.4 59.5V68.5L42.4 70Z"/>
+</svg>

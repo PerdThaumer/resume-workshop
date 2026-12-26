@@ -20,10 +20,10 @@ export function workbench(ctx,ops,selectedId){
   const pending=waiting.reduce((n,r)=>n+r.entries.filter(e=>!e.confirmed).length,0);
   const suggestions=[];
   const section=(id,name,note)=>suggestions.push(row(id==='entries'?'folder':id,name,note,tool(id)));
-  if(data.wizard)suggestions.push(row('pencil','继续分步填写',['基本资料','校园经历','补充问题','核对内容'][data.wizard.step],action('start')));
+  if(!latest&&data.wizard)suggestions.push(row('pencil','继续分步填写',['基本资料','校园经历','补充问题','核对内容'][data.wizard.step],action('start')));
   if(latest){
     if(!latest.profile.name.trim()||!reachable(latest))section('profile','补全基本资料','导出前需填写姓名和联系方式');
-    if(waiting.includes(latest))suggestions.push(row('history','核对经历',latest.name,tool('review')));
+    if(waiting.includes(latest))suggestions.push(row('history','核对 '+latest.entries.filter(e=>!e.confirmed).length+' 段经历',latest.name,tool('review')));
     if(!latest.profile.school.trim()&&!latest.hidden.includes('education'))section('education','补充教育背景','填写学校、专业和课程');
     if(!latest.entries.length&&!latest.rows.projects.length&&!latest.hidden.includes('entries'))section('entries','添加一段经历','可从经历库复用');
     if(suggestions.length<3&&!latest.rows.skills.length&&!latest.hidden.includes('skills'))section('skills','整理专业技能','补充熟练程度和使用场景');
@@ -37,14 +37,17 @@ export function workbench(ctx,ops,selectedId){
   const entries=[...data.library].sort(byRecent);
   const hasPaper=latest&&hasPreviewContent(latest);
   const title=latest?latest.name.trim()||'未命名简历':'用已有材料起草';
-  const info=latest?[latest.profile.target,latest.style.name,dateLabel(latest.updated)+' 更新'].filter(Boolean).join(' · '):'从课程报告、实习证明或旧简历中提取经历。';
+  const info=latest?[latest.profile.target,latest.style.name,latest.entries.length+' 段校园经历',dateLabel(latest.updated)+' 更新'].filter(Boolean).join(' · '):'从课程报告、实习证明或旧简历中提取经历。';
   const score=latest?.match;
   const metric=(label,n,attr,symbol)=>`<button ${attr}>${icon(symbol,19)}<span>${label}</span><strong>${n}</strong>${icon('arrow',16)}</button>`;
   const area=root.querySelector('.workbench');
   area.innerHTML=`<header class="wb-head"><h1>工作台</h1><div class="actions wrap">
     <button class="button outline" data-wb="settings">${icon('key',16)}<span></span></button>
+    ${latest?`<button class="button outline" data-action="start">${icon('pencil',16)}${data.wizard?'继续填写 · '+['基本资料','校园经历','补充问题','核对内容'][data.wizard.step]:'从经历生成'}</button>
+    <button class="button outline" data-action="blank">${icon('plus',16)}新建空白</button>`:'<button class="button outline" data-wb="jobs">资料管理</button>'}
     ${latest?'<button class="button primary" data-wb="import">'+icon('upload',16)+'导入材料</button>':''}
   </div></header>
+  <div class="wb-queue" aria-live="polite"></div>
   <div class="wb-top">
     <section class="wb-cover">
       <div class="wb-copy">
@@ -58,12 +61,12 @@ export function workbench(ctx,ops,selectedId){
     </section>
     <section class="wb-next"><h2>${latest?'下一步':'直接填写'}</h2>${suggestions.slice(0,3).join('')}</section>
   </div>
-  <div class="wb-stats">${metric('进行中简历',active.length,tool('drafts'),'logo')}${metric('待核对经历',pending,pending?tool('pending'):'disabled','history')}${metric('经历资料',entries.length,tool('library'),'folder')}${metric('导入记录',jobs.length,tool('jobs'),'upload')}</div>
+  <div class="wb-stats">${metric('进行中简历'+(data.drafts.length>active.length?'（共 '+data.drafts.length+'）':''),active.length,tool('drafts'),'logo')}${metric('待核对经历',pending,pending?tool('pending'):'disabled','history')}${metric('经历资料',entries.length,tool('library'),'folder')}${metric('导入记录',jobs.length,tool('jobs'),'upload')}</div>
   <div class="wb-lists">
     <section><header><h2>最近导入</h2><button data-wb="jobs">资料管理 ${icon('arrow',15)}</button></header>
-      ${jobs.slice(0,3).map((j,i)=>row('folder',j.files[0].name,j.files.length+' 份文件 · '+dateLabel(j.at),tool('job'+i))).join('')||'<p>导入后可在这里重新核对提取的文字。</p>'}</section>
+      ${jobs.slice(0,6).map((j,i)=>row('folder',j.files[0].name,(j.target?j.target+' · ':'')+j.files.length+' 份文件 · '+dateLabel(j.at),tool('job'+i))).join('')||'<p>导入后可在这里重新核对提取的文字。</p>'}</section>
     <section><header><h2>最近经历</h2><button data-wb="library">经历库 ${icon('arrow',15)}</button></header>
-      ${entries.slice(0,3).map(e=>row('pencil',e.title||types[e.type],e.raw,action('library-edit',e.id))).join('')||row('plus','记录第一段经历','课程作业、社团活动、竞赛或个人项目',action('library-new'))}</section>
+      ${entries.slice(0,4).map(e=>row('pencil',e.title||types[e.type],types[e.type]+' · '+dateLabel(e.updated)+' · '+e.raw,action('library-edit',e.id))).join('')||row('plus','记录第一段经历','课程作业、社团活动、竞赛或个人项目',action('library-new'))}</section>
   </div>`;
   if(!data.drafts.length&&!entries.length&&!jobs.length){
     area.querySelector('.wb-stats').remove();
@@ -74,6 +77,7 @@ export function workbench(ctx,ops,selectedId){
         <span><strong>${esc(t.name)}</strong><small>${esc(t.detail)}</small></span>${icon('arrow',18)}</button>`).join('')}</div></section>`;
     area.querySelectorAll('.wb-mini').forEach((el,i)=>el.append(layoutFor(null,templates[i]).pages.firstElementChild));
   }
+  ops.refreshQueue(ctx);
   const sheet=area.querySelector('.wb-sheet');
   sheet.append(paginate(hasPaper?latest:sampleResume()).pages.firstElementChild);
   const observer=new ResizeObserver(entries=>{

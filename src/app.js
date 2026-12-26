@@ -38,7 +38,7 @@ function gallery(){
   }
 }
 const selectedDraft=()=>page==='templates'?data.drafts.find(r=>r.id===templateSource && !r.archived):undefined;
-let previewPosition=0, fitSheet=false, requestedPanel='';
+let previewPosition=0, fitSheet=false, requestedPanel='', requestedField='';
 let compactPane='edit';
 let lastEdit='';
 let page='home', activeId='', panel='profile', zoom=1, downloadZoom=1;
@@ -168,6 +168,12 @@ function route() {
     main.tabIndex=-1;
     main.focus({preventScroll:true});
   }
+  if(page==='editor'&&requestedField){
+    const field=root.querySelector('.editing '+requestedField);
+    requestedField='';
+    field?.focus({preventScroll:true});
+    field?.scrollIntoView({block:'nearest'});
+  }
   const delta=oldLeft-tab.getBoundingClientRect().left;
   if(oldTab.hash!==tab.hash){
     tab.style.setProperty('--tab-distance',delta+'px');
@@ -234,7 +240,12 @@ function render(openShape='') {
   root.querySelector('#zoom-label')?.removeAttribute('title');
   root.querySelector('[data-action=zoom-in]')?.setAttribute('aria-label','放大预览');
   root.querySelector('[data-action=zoom-out]')?.setAttribute('aria-label','缩小预览');
-  extensions?.mount({root,page,data,current,dialog,save,render,notify,openDialog,closeDialog,openResume,actions,sampleResume,layoutFor,openSection:(draft,key)=>{requestedPanel=key;openResume(draft);}});
+  extensions?.mount({root,page,data,current,dialog,save,render,notify,openDialog,closeDialog,openResume,actions,sampleResume,layoutFor,openSection:(draft,key)=>{requestedPanel=key;
+    const pending=draft.entries.find(e=>!e.confirmed);
+    requestedField=key==='profile'?'[data-bind="ep:'+(draft.profile.name.trim()?'contact':'name')+'"]':
+      key==='entries'&&pending?'[data-entry="'+CSS.escape(pending.id)+'"] textarea':
+      key==='education'?'[data-bind="ep:school"]':'';
+    openResume(draft);}});
   observeSections();
   if(page==='templates' || root.querySelector('.paper-deck')){
     paintTemplates();

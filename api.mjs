@@ -1,4 +1,5 @@
 import {sourceStore} from './server/sources.mjs';
+import {importQueue} from './server/jobs.mjs';
 import {chatEndpoint,extractResume,testModelSettings} from './server/providers.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,createHash,scrypt,timingSafeEqual,createCipheriv,createDecipheriv} from 'node:crypto';
@@ -54,6 +55,7 @@ export function createApi(origin,port,{file=process.env.WORKSHOP_DB || join(home
     CREATE TABLE IF NOT EXISTS unlocks(sid TEXT PRIMARY KEY REFERENCES sessions(key) ON DELETE CASCADE,wrapped BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS credentials(owner TEXT REFERENCES users(id) ON DELETE CASCADE,provider TEXT,model TEXT,secret BLOB NOT NULL,PRIMARY KEY(owner,provider));`);
   const sources=sourceStore(db,seal,unseal);
+  const jobs=importQueue(db,seal,unseal,sources);
   const saved=id=>db.prepare('SELECT provider,model FROM credentials WHERE owner=? ORDER BY rowid DESC').all(id);
   const cookie='workshop_v2_'+port;
   const failures=new Map();
@@ -67,7 +69,7 @@ export function createApi(origin,port,{file=process.env.WORKSHOP_DB || join(home
       let bytes=0;
       if(path!=="pdf")for await(const chunk of req){
         bytes+=chunk.length;
-        if(bytes>(['save','parse','word','extract'].includes(path)?16*1024*1024:128*1024))return send(413,'内容过大，请缩短文字或压缩图片。');
+        if(bytes>(path==='jobs'?44*1024*1024:['save','parse','word','extract'].includes(path)?16*1024*1024:128*1024))return send(413,'内容过大，请缩短文字或压缩图片。');
         chunks.push(chunk);
       }
       let b;
@@ -84,7 +86,7 @@ export function createApi(origin,port,{file=process.env.WORKSHOP_DB || join(home
         return unseal(Buffer.from(ticket,'hex'),user.id,unlock.wrapped);
       };
       if(path==='session'){
-        const services={lan,extended:true,custom:providers.has('自定义'),shared:shared?env.RESUME_DEFAULT_AI_MODEL:null};
+        const services={lan,extended:true,jobs:true,custom:providers.has('自定义'),shared:shared?env.RESUME_DEFAULT_AI_MODEL:null};
         if(!user)return send(200,services);
         const row=db.prepare('SELECT workspace FROM users WHERE id=?').get(user.id);
         const raw=row.workspace?unseal(vaultKey(),user.id+':workspace',Buffer.from(row.workspace,'base64')).toString():null;
@@ -92,6 +94,16 @@ export function createApi(origin,port,{file=process.env.WORKSHOP_DB || join(home
       }
       if(lan&&!user&&!['login','register'].includes(path))return send(401,'请先登录局域网账号。');
       if(path==='pdf'&&print)return print();
+      let queue;
+      if(path==='jobs'||(path==='extract'&&b.job)){
+        if(user?b.id!==user.id:b.id||b.keep||typeof b.guest!=='string'||!/^[a-f0-9]{64}$/.test(b.guest))
+          return send(401,'账号已切换，请刷新后重试。');
+        const owner=user?.id||'guest:'+digest(b.guest);
+        const key=user?vaultKey():Buffer.from(b.guest,'hex');
+        queue=worker=>jobs(owner,key,b,worker);
+        if(path==='jobs')try{return send(200,queue());}
+        catch(e){return send(400,e.status||/任务|批次/.test(e.message)?e.message:'导入任务处理失败。');}
+      }
       if(path==='source'){
         if(!user||b.id!==user.id)return send(401,'请重新登录。');
         const file=sources.get(user.id,vaultKey(),b.source);
@@ -143,7 +155,7 @@ export function createApi(origin,port,{file=process.env.WORKSHOP_DB || join(home
         const settings={baseUrl,secret:key,model:b.model};
         try{
           if(path==='connect')return send(200,await testModelSettings(settings));
-          if(path==='extract')return send(200,await extractResume(settings,b.files,b.target));
+          if(path==='extract')return send(200,queue?queue(()=>extractResume(settings,b.files,b.target)):await extractResume(settings,b.files,b.target));
         }catch{return send(502,'模型调用失败，请核对连接、授权和模型名称后重试。');}
       }
       if(path==='ai'){
@@ -182,6 +194,8 @@ export function createApi(origin,port,{file=process.env.WORKSHOP_DB || join(home
         }
         failures.delete(email);
         if(path==='delete'){
+          db.prepare('DELETE FROM import_queue WHERE owner=?').run(user.id);
+          db.prepare('DELETE FROM import_summaries WHERE owner=?').run(user.id);
           db.prepare('DELETE FROM users WHERE id=?').run(user.id);
           setCookie('',0);return send(200);
         }
