@@ -4,6 +4,7 @@ import * as view from './views.js';
 import {icon,esc,button,input,downloadBlob,setupHints,watchSections,confirmRemoval} from './ui.js';
 import {paginate,showPages,imageData,hasPreviewContent} from './preview.js';
 
+const extensions=session.extended?await import('./tools.js'):null;
 const root=document.querySelector('#app');
 document.querySelector('#skip').onclick=e=>{
   e.preventDefault();root.querySelector('main')?.focus();
@@ -12,8 +13,8 @@ const dialog=document.querySelector('#dialog');
 const notice=document.querySelector('#notice');
 const hideHint=setupHints(root);
 const observeSections=watchSections(root);
-const storageKey='resume-workshop-v1';
-const loaded=model.readStorage({getItem:key=>session.id?session.raw:window.localStorage.getItem(key)});
+const storageKey=window.Pocket?'resume-workshop-v1':'resume-workshop-v2';
+const loaded=model.readStorage({getItem:key=>session.id?session.raw:window.localStorage.getItem(storageKey)});
 let revision=loaded.data.revision;
 let saveError=loaded.error;
 const data=loaded.data;
@@ -139,7 +140,7 @@ function route() {
   const fromNavigation=document.activeElement.closest('.sidebar nav a');
   const [next,id]=location.hash.slice(1).split('/');
   const previous=activeId;
-  page=Object.hasOwn(view.tabs,next)?next:'home';
+  page=extensions&&(!next||next==='workbench')?'workbench':Object.hasOwn(view.tabs,next)?next:'home';
   if (next==='wizard' && w()) page='wizard';
   if (next==='editor' && data.drafts.some(r=>r.id===id)) {
     page='editor'; activeId=id;
@@ -156,6 +157,7 @@ function route() {
   render();
   const main=root.querySelector('main');
   const tab=root.querySelector('.sidebar [aria-current]');
+  if(!tab)return;
   if(!oldTab){
     root.querySelector('.app-shell').classList.add('first-visit');
     return;
@@ -189,6 +191,10 @@ function reveal(element){
     {id:'reveal',duration:210,easing:'cubic-bezier(.2,.75,.25,1)'});
 }
 function render(openShape='') {
+  if(session.lan&&!session.id){
+    root.innerHTML='<main class="standard"><h1>简历工坊</h1><p>登录后访问你的简历和经历。</p><button class="button primary" data-tool="account">登录或注册</button></main>';
+    return;
+  }
   hideHint();
   document.querySelector('#remove-prompt[open]')?.dispatchEvent(new Event('cancel'));
   sheetObserver.disconnect();
@@ -200,16 +206,34 @@ function render(openShape='') {
   const expanded=[...root.querySelectorAll('.shape-detail[open]')].map(el=>el.id);
   const pages={
     home:()=>view.home(data,allTemplates(),filter),
+    workbench:()=>'<div class="workbench"></div>',
     library:()=>view.libraryView(data.library,data.drafts,libraryFilter),
     templates:()=>view.templateCenter(gallery(),data.drafts,templateSource,templateGroup,data.custom.length),
     wizard:()=>view.wizardView(w(),data.library.length>0),
     editor:()=>view.editorView(current(),panel,undo.get(activeId)?.length,allTemplates(),redo.get(activeId)?.length)
   };
   root.innerHTML=view.shell(page,pages[page]());
+  if(extensions){
+    const nav=root.querySelector('.sidebar nav');
+    const bench=document.createElement('a');
+    bench.href='#workbench';bench.innerHTML=icon('home',18)+'工作台';
+    if(page==='workbench'){
+      nav.querySelector('[aria-current]')?.removeAttribute('aria-current');
+      bench.setAttribute('aria-current','page');
+    }
+    nav.querySelector('[href="#home"]').innerHTML=icon('logo',18)+'我的简历';
+    nav.prepend(bench);
+    const brand=root.querySelector('.brand');
+    if(brand){
+      brand.href='#workbench';
+      brand.querySelector('.workshop-mark').outerHTML='<img src="/src/workshop.svg" width="40" height="40" alt="">';
+    }
+  }
   decorate(root,()=>page==='editor'?current():selectedDraft(),()=>data.library);
   root.querySelector('#zoom-label')?.removeAttribute('title');
   root.querySelector('[data-action=zoom-in]')?.setAttribute('aria-label','放大预览');
   root.querySelector('[data-action=zoom-out]')?.setAttribute('aria-label','缩小预览');
+  extensions?.mount({root,page,data,current,dialog,save,render,notify,openDialog,closeDialog,openResume,actions,sampleResume,layoutFor,openSection:(draft,key)=>{requestedPanel=key;openResume(draft);}});
   observeSections();
   if(page==='templates' || root.querySelector('.paper-deck')){
     paintTemplates();
@@ -756,7 +780,7 @@ function showDownload(reset=true) {
       ...(resume.entries.some(e=>!e.confirmed)?['请先核对未确认的经历。']:[]),
       ...layout.warnings.filter(msg=>!msg.includes('可能遮挡正文'))
     ];
-    downloadState={layout,name:name+'.pdf',blocking};
+    downloadState={layout,snapshot:resume,name:name+'.pdf',blocking};
   }
   const {layout,name,blocking}=downloadState;
   const issues=[];
@@ -771,6 +795,7 @@ function showDownload(reset=true) {
     <div class="actions wrap">${issues.map(([id,label])=>button(label,'fix',{id,kind:'outline'})).join('')}</div>
     <div id="download-preview" class="preview-scroll dialog-preview"></div>
     <div class="dialog-actions">${button('返回编辑','close',{kind:'outline'})}${button('打印或另存 PDF','print',{kind:'outline',disabled:Boolean(blocking.length)})}${button('下载 PDF','export',{kind:'primary',symbol:'download'})}</div>`,true);
+  extensions?.attachWord(dialog,downloadState.snapshot,blocking,notify);
   updateExportControl();
   showPages(dialog.querySelector('#download-preview'),layout,downloadZoom*0.85);
 }

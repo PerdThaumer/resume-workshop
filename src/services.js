@@ -1,5 +1,5 @@
 import {esc,icon} from './ui.js';
-import {readStorage,draft as blankDraft,copy,types,organize,sections,fields,templates} from './model.js';
+import {uid,readStorage,draft as blankDraft,copy,types,organize,sections,fields,templates} from './model.js';
 import {contentBlocks,paginate,showPages} from './preview.js';
 import {material,proposal} from './interview.js';
 
@@ -83,7 +83,7 @@ async function auth(path,values={}){
     if(path==='import'){
       const g=guest();
       if(g.error)throw Error(g.error);
-      await request('save',{id:session.id,data:{...g.data,revision:crypto.randomUUID()}});
+      await request('save',{id:session.id,data:{...g.data,revision:uid()}});
     }else await request(path,{...values,id:session.id});
     channel.postMessage('changed');
     home();
@@ -95,16 +95,30 @@ box.oncancel=e=>{if(working)e.preventDefault();};
 
 const tasks={explore:'挖掘经历细节',polish:'润色正文',summary:'撰写个人简介',direction:'分析求职方向',match:'匹配岗位',layout:'建议版式与顺序',check:'投递前检查'};
 const models={DeepSeek:'deepseek-v4-flash',OpenAI:'gpt-4o-mini'};
-let provider=session.saved?.[0]?.provider||'DeepSeek',model=session.saved?.[0]?.model||models[provider],secret='',target,controller;
+if(session.extended){
+  Object.assign(models,{'豆包':'doubao-seed-1-6-250615',Ollama:'qwen3:8b'});
+  if(session.custom)models['自定义']='';
+  if(session.shared)models['共享服务']=session.shared;
+}
+let provider=session.saved?.[0]?.provider||(session.shared?'共享服务':'DeepSeek'),model=session.saved?.[0]?.model||models[provider],secret='',target,controller;
 const cached=()=>session.saved?.find(item=>item.provider===provider);
-const ready=()=>Boolean(secret||cached());
-const access=()=>secret?{key:secret}:{id:session.id,saved:true};
-const keyTitle=()=>provider+(secret?' · 本页密钥':cached()?' · 账号密钥':' · 设置密钥');
+const managed=()=>['共享服务','Ollama'].includes(provider);
+const ready=()=>Boolean(managed()||secret||cached());
+export function modelAccess(){
+  return {provider,model,...access()};
+}
+export function configure(){
+  show('模型与密钥',settings()+'<div class="dialog-actions">'+control('完成','apply-settings','primary')+'</div>');
+  wireSettings();find('.credentials').open=true;
+}
+
+const access=()=>managed()?{}:secret?{key:secret}:{id:session.id,saved:true};
+const keyTitle=()=>managed()?provider:provider+(secret?' · 本页密钥':cached()?' · 账号密钥':' · 设置密钥');
 const options=list=>Object.entries(list).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
 function settings(){
   return `
     <details class="credentials" ${ready()?'':'open'}><summary>${keyTitle()}</summary>
-    <div class="form-grid"><label class="field">服务商<select id="ai-provider">${options({DeepSeek:'DeepSeek',OpenAI:'OpenAI'})}</select></label>
+    <div class="form-grid"><label class="field">服务商<select id="ai-provider">${options(Object.fromEntries(Object.keys(models).map(k=>[k,k])))}</select></label>
     <details class="advanced-model"><summary>高级设置</summary><label class="field">模型名称<input id="ai-model" value="${esc(model)}"></label></details></div>
     <label class="field">API Key<input id="ai-key" type="password" autocomplete="off" placeholder="填写自己的密钥"></label>
     <p class="key-info" aria-live="polite"></p>
@@ -119,6 +133,28 @@ function keyOptions(){
     session.id?'默认仅本页使用。保存到账号后，下次登录会自动使用该密钥和模型。':'访客密钥刷新后清除。登录后可选择保存到本机账号。';
   find('.key-actions').innerHTML=(session.id?control(exists?'替换账号密钥':'保存到账号','save-key','primary'):'')+
     (find('[data-service=back-account]')?'':control('本页使用','remember','outline'))+(exists?control('移除账号密钥','remove-key','text delete-link'):control('清除密钥','forget'));
+  find('#ai-key').closest('label').hidden=managed();
+  find('.advanced-model').open=['豆包','自定义','Ollama'].includes(provider);
+  find('#ai-model').disabled=provider==='共享服务';
+  if(managed()){
+    find('.key-info').textContent=provider==='共享服务'?'由部署者提供，使用共享额度。':'使用服务所在电脑的 Ollama，无需密钥。';
+    find('.key-actions').innerHTML='';
+  }
+  if(session.extended){
+    const test=document.createElement('button');
+    test.className='button outline';test.type='button';test.textContent='测试连接';
+    find('.key-actions').append(test);
+    test.onclick=async()=>{
+      const info=find('.key-error');
+      test.disabled=true;info.textContent='正在测试…';
+      try{
+        const key=find('#ai-key').value.trim();
+        const r=await request('connect',{...modelAccess(),model:find('#ai-model').value.trim(),...(key?{saved:false,key}:{})});
+        if(test.isConnected){find('.key-info').textContent=r.message;info.textContent='';}
+      }catch(e){if(test.isConnected)info.textContent=e.message;}
+      finally{test.disabled=false;}
+    };
+  }
   find('.key-error').textContent='';
 }
 async function storeKey(remove){
@@ -193,7 +229,7 @@ async function generate(btn){
   }}
 }
 // Only replay validated changes. Never persist a source resume, history or API settings here.
-const chatPrefix='workshop-chat-v1:'+(session.id||'guest')+':';
+const chatPrefix=(window.Pocket?'workshop-chat-v1:':'workshop-chat-v2:')+(session.id||'guest')+':';
 const chatKey=source=>chatPrefix+(source?.id||'new');
 function clearAccountChats(){
   try{for(const key of Object.keys(sessionStorage))if(key.startsWith(chatPrefix))sessionStorage.removeItem(key);}catch{}
@@ -457,6 +493,14 @@ box.onclick=async e=>{
     discardInterview(c.source);
     chat=null;box.close();
     acceptDraft(c.draft,c.source);
+    return;
+  }
+  if(action==='apply-settings'){
+    const name=find('#ai-model').value.trim();
+    if(!name)return error('请填写模型名称。');
+    model=name;
+    secret=managed()?'':find('#ai-key').value.trim();
+    box.close();
     return;
   }
   if(action==='dismiss')box.close();

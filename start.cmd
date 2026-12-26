@@ -6,5 +6,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node server.mjs
+if not exist node_modules\docx (
+  call npm ci --ignore-scripts
+  if errorlevel 1 exit /b 1
+)
+node server.mjs %*
 pause

@@ -5,6 +5,8 @@ coverage/
 *.log
 .resume-preview*.png
 *.pdf
+!tests/fixtures/ocr-sample.pdf
+.data/
 *.docx
 *.key
 *.pem

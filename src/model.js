@@ -1,4 +1,17 @@
-export const uid = () => crypto.randomUUID();
+export function uid() {
+  const c=globalThis.crypto;
+  if (typeof c?.randomUUID==='function') return c.randomUUID();
+  if (typeof c?.getRandomValues!=='function') {
+    throw Object.assign(Error('ID_GENERATOR_UNAVAILABLE'),{
+      userMessage:'浏览器无法创建记录，请改用支持 Web Crypto 的新版浏览器，并检查访问地址。'
+    });
+  }
+  const bytes=c.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&0x0f)|0x40;
+  bytes[8]=(bytes[8]&0x3f)|0x80;
+  const hex=Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
 export const now = () => new Date().toISOString();
 export const copy = value => structuredClone(value);
 export const types = {course:'课程作业', club:'社团活动', contest:'竞赛', personal:'个人项目'};
@@ -52,7 +65,7 @@ export function draft(name='未命名简历', profile=emptyProfile(), entries=[]
 export const initial = () => ({schema:1, drafts:[], library:[], custom:[], wizard:null});
 export function readStorage(storage) {
   try {
-    const raw = storage.getItem('resume-workshop-v1');
+    const raw = storage.getItem('resume-workshop-v2');
     if (!raw) return {data:initial()};
     const data = JSON.parse(raw);
     if (data.schema !== 1 || !['drafts','library','custom'].every(key => Array.isArray(data[key]))) throw Error();

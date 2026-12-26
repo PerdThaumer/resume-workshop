@@ -27,7 +27,13 @@ test('账号隔离、版本冲突、注销全部会话和 AI 请求边界',async
   const second=(await call('login',a)).cookie;
   const other=(await call('register',b)).cookie;
   const {id}=await call('session',{},first);
-  const data={schema:1,revision:'one',drafts:[{name:'私有'}],library:[],custom:[]};
+  const file={name:'经历.txt',data:Buffer.from('活动策划').toString('base64')};
+  const {cookie:ignored,...sourceFile}=await call('parse',{id,file,keep:true},first);
+  const otherId=(await call('session',{},other)).id;
+  await call('source',{id:otherId,source:sourceFile.source},other,404);
+  const download=await fetch(origin+'/api/source',{method:'POST',headers:{Origin:origin,Cookie:second,'Content-Type':'application/json'},body:JSON.stringify({id,source:sourceFile.source})});
+  assert.equal(await download.text(),'活动策划');
+  const data={imports:[{files:[sourceFile]}],schema:1,revision:'one',drafts:[{name:'私有'}],library:[],custom:[]};
   await call('save',{id,data},first);
   await call('save',{id,data},other,401);
   await call('save',{id,data:{...data,revision:'two'}},second,409);
@@ -66,4 +72,27 @@ test('账号隔离、版本冲突、注销全部会话和 AI 请求边界',async
   for(const cookie of [first,second,fresh])assert.equal((await call('session',{},cookie)).id,undefined);
   await call('login',a,'',401);
   assert.equal((await call('session',{},other)).email,b.email);
+});
+
+test('局域网要求登录，拒绝跨来源，Ollama 无密钥且模型标签可用',async t=>{
+  let api;
+  const server=createServer((req,res)=>{req.site='http://'+req.headers.host;return api(req,res);});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const origin='http://127.0.0.1:'+server.address().port;
+  let sent;
+  api=createApi(origin,1,{lan:true,file:':memory:',upstream:async(url,options)=>{
+    sent={url,options};
+    return Response.json({choices:[{message:{content:'测试稿'}}]});
+  }});
+  const call=(path,data,cookie='',from=origin)=>fetch(origin+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:from,Cookie:cookie},body:JSON.stringify(data)});
+  assert.equal((await (await call('session',{})).json()).lan,true);
+  for(const path of ['parse','word','extract','ai','save'])assert.equal((await call(path,{})).status,401);
+  assert.equal((await call('session',{},'','http://example.org')).status,403);
+  const reg=await call('register',{email:'local@example.org',password:'test-account-321'});
+  const cookie=reg.headers.get('set-cookie').split(';')[0];
+  const result=await call('ai',{task:'polish',provider:'Ollama',model:'qwen3:8b',text:'内容'},cookie);
+  assert.equal(result.status,200);
+  assert.match(sent.url,/127\.0\.0\.1:11434/);
+  assert.equal(sent.options.headers.Authorization,undefined);
 });

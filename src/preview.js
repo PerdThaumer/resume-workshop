@@ -6,7 +6,7 @@ const H = 1122;
 const bounded = (n,min,max,fallback) => Number.isFinite(Number(n)) ? Math.max(min,Math.min(max,Number(n))) : fallback;
 export const imageData = value => /^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(value || '');
 
-function headerContacts(resume) {
+export function headerContacts(resume) {
   const p=resume.profile;
   return [['target',p.target,''],['city',p.city,'城市'],['contact',p.contact,contactLabel(p)],['phone',p.phone,'电话'],
     ...(resume.rows?.contacts || []).map(item=>['other',item.text,item.title.trim() || '联系方式']),

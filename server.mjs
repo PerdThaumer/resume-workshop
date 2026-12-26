@@ -9,13 +9,23 @@ import {spawn} from 'node:child_process';
 import {setTimeout as wait} from 'node:timers/promises';
 
 const port = Number(process.env.PORT || 4173);
-const host = '127.0.0.1';
+const lan=process.argv.includes('--lan');
+const host=lan?'0.0.0.0':'127.0.0.1';
+const hosts=new Set(['127.0.0.1:'+port]);
+if(lan){
+  const {networkInterfaces}=await import('node:os');
+  for(const net of Object.values(networkInterfaces()).flat()){
+    if(net.family==='IPv4'&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(net.address))hosts.add(net.address+':'+port);
+  }
+  console.log('仅限可信局域网，HTTP 未加密',Array.from(hosts,h=>'http://'+h));
+}
 const origin = `http://${host}:${port}`;
 const assets = new Map([
   ['/src/interview.js',['src/interview.js','text/javascript']],
   ['/src/services.js',['src/services.js','text/javascript']],
-  ['/',['index.html','text/html']], ...['app.js','model.js','preview.js','ui.js','views.js'].map(file => ['/src/'+file,['src/'+file,'text/javascript']]),
-  ...['style','workspace','assistant','print'].map(name=>['/src/'+name+'.css',['src/'+name+'.css','text/css']]),
+  ['/',['index.html','text/html']], ...['tools.js','workbench.js','match.js','restore.js','app.js','model.js','preview.js','ui.js','views.js'].map(file => ['/src/'+file,['src/'+file,'text/javascript']]),
+  ...['tools','style','workspace','assistant','print'].map(name=>['/src/'+name+'.css',['src/'+name+'.css','text/css']]),
+  ['/src/workshop.svg',['src/workshop.svg','image/svg+xml']],
   ['/src/experience.webp',['src/experience.webp','image/webp']]
 ]);
 const browsers = [
@@ -81,7 +91,7 @@ async function renderPDF(browser,temp,input) {
 }
 
 async function pdf(req,res) {
-  if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') {
+  if (req.headers.origin !== req.site || req.headers['content-type'] !== 'application/json') {
     res.writeHead(403).end();
     return;
   }
@@ -125,13 +135,18 @@ async function pdf(req,res) {
   }
 }
 
-const api=createApi(origin,port);
+const api=createApi(origin,port,{lan});
 http.createServer(async (req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-  if (req.headers.host !== `${host}:${port}`) {res.writeHead(403).end(); return;}
+  if (!hosts.has(req.headers.host)) {res.writeHead(403).end(); return;}
+  req.site='http://'+req.headers.host;
+  if(lan&&req.url==='/pdf'){
+    req.url='/api/pdf';
+    return api(req,res,()=>pdf(req,res));
+  }
   if(req.url.startsWith('/api/'))return api(req,res);
   if (req.method === 'POST' && req.url === '/pdf') {await pdf(req,res); return;}
   const asset = assets.get(req.url);
