@@ -1,4 +1,4 @@
-import {examples, fields, types, groups, reachable, sections, dateLabel, organize} from './model.js';
+import {examples, fields, types, starterTypes, groups, reachable, sections, dateLabel, organize} from './model.js';
 import {icon, button, input, esc} from './ui.js';
 
 import {hasPreviewContent} from './preview.js';
@@ -31,14 +31,14 @@ export function draftRows(drafts, query='', archived=false, sort='recent') {
   return results.map(r=>`<div class="record">
     <span class="record-icon">${icon('logo',22)}</span>
     <div class="grow"><strong>${esc(r.name.trim() || '未命名简历')}</strong>
-    <small>${esc(r.profile.target || '通用实习')}　${dateLabel(r.updated)} 更新</small></div>
+    <small>${esc(r.profile.target || '未填写求职方向')} · ${esc(r.style.name)} · ${dateLabel(r.updated)} 更新</small></div>
     <div class="actions">${button('删除','draft-delete',{id:r.id,kind:'text delete-link'})}${archived?button('恢复到列表','unarchive',{id:r.id,kind:'outline'}):
-      button('归档','archive',{id:r.id,kind:'text'})+button('复制','copy',{id:r.id,symbol:'copy',kind:'text'})+button('编辑','open',{id:r.id,symbol:'arrow',kind:'outline'})}</div></div>`).join('');
+      button('归档','archive',{id:r.id,kind:'text'})+(hasPreviewContent(r)?button('预览','preview-recent',{id:r.id,kind:'text',symbol:'eye'}):'')+button('复制','copy',{id:r.id,symbol:'copy',kind:'text'})+button('编辑','open',{id:r.id,symbol:'arrow',kind:'outline'})}</div></div>`).join('');
 }
 
 function experienceStarters(resuming){
   return `<section class="starters"><div class="section-head"><h2>${resuming?'为这份简历添加经历':'从经历开始'}</h2></div>
-    <div class="actions wrap">${Object.entries(types).map(([key,label])=>`<button data-action="start-type" data-id="${key}">${categoryArt(key)}<span><strong>${label}</strong><small>${categoryHints[key]}</small></span>${icon('arrow',17)}</button>`).join('')}</div></section>`;
+    <div class="actions wrap">${Object.entries(starterTypes).map(([key,label])=>`<button data-action="start-type" data-id="${key}">${categoryArt(key)}<span><strong>${label}</strong><small>${categoryHints[key]}</small></span>${icon('arrow',17)}</button>`).join('')}</div></section>`;
 }
 function showcase(templates){
   return `<div class="hero-visual" role="group" aria-label="比较简历版式">
@@ -75,7 +75,7 @@ function draftShortcuts(draft){
 }
 function recentMaterials(items,draft){
   const sorted=[...items].sort((a,b)=>b.updated.localeCompare(a.updated)).slice(0,3);
-  return `<section class="materials"><div class="section-head"><h2>${sorted.length?'最近经历':'记录新经历'}</h2>
+  return `<section class="materials"><div class="section-head"><h2>${sorted.length?'从经历库补充这份简历':'记录新经历'}</h2>
     <a class="text-link" href="#library">经历资料 ${icon('arrow',16)}</a></div>
     ${sorted.length?`<div class="material-list">${sorted.map(item=>{
       const exists=draft.entries.some(e=>e.source===item.id);
@@ -103,15 +103,15 @@ export function home(data,templates,filter) {
     ${showcase(templates.slice(0,3))}${experienceStarters(Boolean(data.wizard))}</section>`;
   const recent=latest?`<div class="resume-overview"><section class="recent-feature"><div class="recent-copy">
     <p>上次编辑于 <time datetime="${esc(latest.updated)}">${dateLabel(latest.updated)}</time></p>
-    <h1>${esc(latest.name.trim() || '未命名简历')}</h1>
+    <h2>${esc(latest.name.trim() || '未命名简历')}</h2>
     <div class="recent-meta">${esc(latest.style.name)}<span>·</span>${esc(latest.profile.target.trim() || (latest.rows.projects.length?latest.rows.projects.length+' 个项目':latest.entries.length+' 段校园经历'))}</div>
     ${button('继续编辑','open',{id:latest.id,kind:'primary',symbol:'arrow'})}
     ${single?`<div class="actions wrap single-actions">${button('复制','copy',{id:latest.id,kind:'text'})}${button('归档','archive',{id:latest.id,kind:'text'})}${button('删除','draft-delete',{id:latest.id,kind:'text delete-link'})}</div>`:''}
     </div><button class="recent-paper" data-action="preview-recent" data-id="${esc(latest.id)}" aria-label="预览最近的简历"><span class="recent-sheet" aria-hidden="true"></span></button></section>${draftShortcuts(latest)}</div>`:'';
-  const records=`<section class="drafts">${single?'':recent}<div class="collection-heading section-head"><h2>我的简历</h2>
+  const records=`<section class="drafts"><div class="collection-heading section-head"><h1>我的简历</h1>
     <div class="actions wrap">${blank}${create}${chat}</div></div>${single?recent:''}
     ${single?'':`<div class="draft-tools">
-      <div class="actions">${['全部简历','已归档'].map((label,i)=>`<button class="filter-tab" data-action="filter" data-id="${i}" aria-pressed="${filter.archived===Boolean(i)}">${label} (${data.drafts.filter(r=>Boolean(r.archived)===Boolean(i)).length})</button>`).join('')}</div>
+      <div class="actions">${['进行中','已归档'].map((label,i)=>`<button class="filter-tab" data-action="filter" data-id="${i}" aria-pressed="${filter.archived===Boolean(i)}">${label} (${data.drafts.filter(r=>Boolean(r.archived)===Boolean(i)).length})</button>`).join('')}</div>
       <input type="search" id="draft-search" aria-label="搜索简历" placeholder="搜索名称、岗位或姓名" value="${esc(filter.query)}">
       <select aria-label="简历排序" id="draft-sort"><option value="recent">最近更新</option><option value="name" ${filter.sort==='name'?'selected':''}>名称排序</option></select>
     </div>
@@ -153,9 +153,11 @@ const categoryHints={
   personal:'个人网站、实用工具'
 };
 function categoryArt(type){
+  if(type==='internship')return '<span class="category-art intern-art" aria-hidden="true">'+icon('internship',30)+'</span>';
   return `<span class="category-art" data-category="${esc(type)}" aria-hidden="true"></span>`;
 }
 const rewrites={
+  internship:'归类客户反馈，汇总高频问题并向产品团队提交每周问题清单。',
   course:'负责校园二手交易原型的用户访谈和页面设计，围绕闲置物品的发布流程制作交互原型。',
   club:'撰写社团招新推文，整理报名名单，协同社团成员完成新生现场签到。',
   contest:'负责建模竞赛中的数据清洗，整理缺失值和重复记录，用图表展示模型结果。',
@@ -167,7 +169,7 @@ function libraryStarters(){
 export function materialDetail(item,drafts,type='course'){
   if(!item)return `<h2>${types[type]}示例</h2><h3>原始记录</h3><p>${esc(examples[type])}</p>
     <h3>写入简历</h3><p>${esc(rewrites[type])}</p>
-    <div class="example-tabs" role="group" aria-label="切换示例">${Object.keys(types).map(key=>`<button data-action="inspect-example" data-id="${key}" aria-pressed="${key===type}">${types[key]}</button>`).join('')}</div>`;
+    <div class="example-tabs" role="group" aria-label="切换示例">${Object.keys(starterTypes).map(key=>`<button data-action="inspect-example" data-id="${key}" aria-pressed="${key===type}">${types[key]}</button>`).join('')}</div>`;
   const active=drafts.filter(d=>!d.archived);
   const organized=organize(item);
   const changed=organized.replace(/。$/,'')!==item.raw.trim().replace(/[。！？.!?；;]+$/,'');
@@ -179,7 +181,7 @@ export function materialDetail(item,drafts,type='course'){
     ${button(active.length?'在所选简历中使用':'用这段经历新建简历','use-material',{id:item.id,kind:'primary',symbol:'arrow'})}`;
 }
 function categoryGrid(action){
-  return `<div class="category-grid">${Object.entries(types).map(([type,label])=>
+  return `<div class="category-grid">${Object.entries(starterTypes).map(([type,label])=>
       `<button class="category-choice" data-action="${action}" data-id="${type}">
         ${categoryArt(type)}
         <span class="category-copy"><strong>${label}</strong><span>${categoryHints[type]}</span></span>
@@ -200,14 +202,16 @@ export function libraryRows(items,drafts,filter){
     <small>${used.length?'已用于 '+esc(used.join('、')):'尚未用于简历'}</small></div><div class="actions">${button('删除','library-delete',{id:item.id,kind:'text delete-link'})}${button('编辑资料','library-edit',{id:item.id,kind:'outline',symbol:'pencil'})}</div></article>`;
   }).join('');
 }
-export function libraryView(items,drafts,filter) {
+export function libraryView(items,drafts,filter,imports=false) {
+  if(imports)return `<div class="standard library import-library"><div class="section-head page-heading"><div><h1>经历库</h1><p>查看文件处理进度，核对提取内容或打开生成的简历。</p></div></div>
+    <section class="utilities import-history" aria-label="导入记录"><div class="job-list"></div></section></div>`;
   return `<div class="standard library"><div class="section-head page-heading"><div><h1>${tabs.library[0]}</h1><p>经历只需记录一次，就能用在多份简历中。</p></div>${items.length?button('添加经历','library-new',{kind:'primary',symbol:'plus'}):''}</div>
   <div class="library-split">${items.length===1?`<div id="library-list" aria-live="polite">${libraryRows(items,drafts,{type:'',query:''})}</div>`:items.length?`<div class="library-workspace"><nav class="library-index" aria-label="按经历类别筛选">${Object.entries({'':'全部经历',...types}).map(([key,label])=>
     `<button data-action="library-type" data-id="${key}" aria-pressed="${filter.type===key}"><span>${label}</span><small>${key?items.filter(item=>item.type===key).length:items.length}</small></button>`).join('')}</nav>
     <div class="library-results"><input type="search" id="library-search" aria-label="搜索经历资料" placeholder="搜索经历、分工或工具" value="${esc(filter.query)}"><div id="library-list" aria-live="polite">${libraryRows(items,drafts,filter)}</div></div></div>`:
     libraryStarters()}<aside class="material-detail" aria-live="polite">${materialDetail(items[0],drafts)}</aside></div></div>`;
 }
-const titleExamples={course:'校园二手交易原型',club:'社团招新',contest:'建模竞赛',personal:'记账网页'};
+const titleExamples={internship:'产品助理实习',course:'校园二手交易原型',club:'社团招新',contest:'建模竞赛',personal:'记账网页'};
 export function experienceFields(item,prefix,all=false) {
   return `<div class="form-grid">${input('经历类别',prefix+'type',item.type,{options:types})}${input('经历名称（选填）',prefix+'title',item.title,{placeholder:'例如 '+titleExamples[item.type]})}</div>
     ${input('用自己的话描述经历',prefix+'raw',item.raw,{area:true,max:7000,placeholder:'写下你负责的工作、采用的方法和实际结果'})}

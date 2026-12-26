@@ -14,8 +14,10 @@ export function uid() {
 }
 export const now = () => new Date().toISOString();
 export const copy = value => structuredClone(value);
-export const types = {course:'课程作业', club:'社团活动', contest:'竞赛', personal:'个人项目'};
+export const starterTypes = {course:'课程作业', club:'社团活动', contest:'竞赛', personal:'个人项目'};
+export const types={...starterTypes,internship:'实习经历'};
 export const examples = {
+  internship:'在实习期间整理客户反馈，制作每周问题清单。',
   course:'小组做了校园二手交易原型，我负责访谈和页面。',
   club:'负责社团招新推文和报名整理，与同学协作完成现场签到。',
   contest:'和队友参加了建模竞赛，我负责数据清洗和图表。',
@@ -77,6 +79,7 @@ export function readStorage(storage) {
   }
 }
 const prompts={
+  internship:['你负责了哪些具体任务？','你使用了哪些工具？','有哪些交付成果？'],
   course:['小组里哪部分作业由你完成？','你用什么方法或工具完成作业？','最后交了什么？例如报告、原型或演示。'],
   club:['筹备或现场执行时，你具体做了什么？','你如何协调人员、宣传或收集反馈？','活动留下了哪些材料，收到了什么反馈？'],
   contest:['比赛中你负责哪一环？','你用了什么方法分析问题或制作作品？','提交了什么作品？有确认的结果也可以写。'],

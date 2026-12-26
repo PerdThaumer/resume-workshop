@@ -38,7 +38,7 @@ export function attachWord(dialog,draft,blocking,notify){
 function match(ctx,r){
   const choices=ctx.data.drafts.filter(d=>!d.archived||d===r);
   const p=panel(ctx,'岗位匹配',`<p><label>分析简历 <select aria-label="分析简历">${choices.map(d=>`<option value="${esc(d.id)}" ${d===r?'selected':''}>${esc(d.name)} · ${esc(d.profile.target||'未填写方向')}</option>`).join('')}</select></label> 仅分析可见正文，覆盖率按关键词权重计算。</p>
-  <label class="field">岗位描述<textarea rows="6" maxlength="10000" placeholder="粘贴招聘要求，例如熟悉 Figma 和用户调研"></textarea></label><div class="coverage" aria-live="polite"></div>`,true);
+  <label class="field">岗位描述<textarea rows="6" maxlength="12000" placeholder="粘贴招聘要求，例如熟悉 Figma 和用户调研"></textarea></label><div class="coverage" aria-live="polite"></div>`,true);
   p.classList.add('match-pane');
   const tags=words=>words.map(w=>'<span>'+esc(w)+'</span>').join('');
   const input=p.querySelector('textarea'),result=p.querySelector('.coverage');
@@ -46,6 +46,11 @@ function match(ctx,r){
     const v=r.match;
     if(!v){
       result.innerHTML='<h3>当前简历正文</h3><div class="wb-text">'+esc(visibleResumeText(r)||'填写简历后可以在这里对照正文。')+'</div>';
+      return;
+    }
+    if(input.value.trim()!==v.text){
+      result.innerHTML='<h3>岗位描述已更改</h3><p>重新分析当前岗位，或载入这份简历之前的岗位描述。</p>';
+      result.append(btn('载入上次岗位描述',()=>{input.value=v.text;draw();input.focus();}));
       return;
     }
     result.innerHTML=`<strong>${Number(v.score)}%</strong> 关键词覆盖率<meter min="0" max="100" value="${Number(v.score)}" aria-label="覆盖率"></meter>
@@ -64,20 +69,21 @@ function match(ctx,r){
   },'primary');
   p.add('清除记录',()=>{delete r.match;ctx.save();input.value='';draw();p.report('');});
 }
-function backup(ctx,p){
+function backup(ctx,close,report){
   const file=document.createElement('input');file.type='file';file.accept='.json';
   file.onchange=async()=>{
     try{
       if(!file.files[0])return;
       if(file.files[0].size>16000000)throw Error('备份文件过大');
       const plan=planRestore(await file.files[0].text(),ctx.data);
+      close();
       const review=panel(ctx,'核对备份',`<p>新增${esc(plan.summary)}已存在 ${plan.skipped} 项。默认保留当前资料。</p>${plan.conflicts.map(({incoming})=>`<label class="field">${esc(incoming.name)}<select><option value="keep">保留当前稿</option><option value="copy">另存为副本</option><option value="replace">使用备份稿并保存当前版本</option></select></label>`).join('')}`);
       review.add('取消',ctx.closeDialog);
       review.add('确认合并',async()=>{
         const changes=plan.resolve([...review.querySelectorAll('select')].map(s=>s.value));
         if(await ctx.save(changes))location.reload();else review.report('未能保存，请检查存储空间。');
       },'primary');
-    }catch(e){p.report(e.message);}
+    }catch(e){report(e.message);}
   };
   file.click();
 }
@@ -99,8 +105,8 @@ function watchJobs(ctx,box,filter=null,batch=''){
   const ticket=Symbol();
   box.ticket=ticket;
   const dashboard=box.classList.contains('wb-queue');
-  const live=()=>box.isConnected&&box.ticket===ticket&&(dashboard||ctx.dialog.open);
-  const status=j=>j.draftId?'已生成':j.state==='running'?'解析中 '+(j.done+j.failed)+' / '+j.total:j.failed?j.failed+' 份失败':'可核对';
+  const live=()=>box.isConnected&&box.ticket===ticket&&(dashboard||filter||ctx.dialog.open);
+  const status=j=>j.draftId?'已生成':j.collected?'已存入经历库':j.state==='running'?'解析中 '+(j.done+j.failed)+' / '+j.total:j.failed?j.failed+' 份失败':'可核对';
   const report=err=>{
     if(live())box.replaceChildren(document.createTextNode(err.message),btn('重新连接',poll));
   };
@@ -118,7 +124,7 @@ function watchJobs(ctx,box,filter=null,batch=''){
     if(!await ctx.save({imports:history}))throw Error('未保存，请检查工作区。');
     if(!j.failed)await task('remove',j.id);
     refreshQueue(ctx);
-    if(live())reviewFiles(ctx,saved);
+    if(live()&&(!filter||!ctx.dialog.open))reviewFiles(ctx,saved);
   }
   async function remove(j){
     if(!confirm('移除导入任务、记录及保存的原文件？已生成的简历不会删除。'))return;
@@ -150,11 +156,11 @@ function watchJobs(ctx,box,filter=null,batch=''){
         const rows=[];
         for(const j of [...jobs,...history]){
           const summary=results.find(s=>s.job===j.id);
-          if(batch&&j.id!==batch||state&&state!==(summary?.state||j.state||(j.draftId?'created':'done')))continue;
+          if(batch&&j.id!==batch||state&&state!==(summary?.state||j.state||(j.draftId?'created':j.collected?'collected':'done')))continue;
           if(query&&![j.name,j.target,...(j.errors||[]),...(j.names||j.files?.map(f=>f.name)||[])].join(' ').toLowerCase().includes(query))continue;
           const row=document.createElement('div');row.className='job-row';
           const title=document.createElement('span');
-          title.textContent=(j.target?j.target+' · ':'')+j.name+' · '+status(j)+' · '+m.dateLabel(j.at);
+          title.innerHTML='<strong>'+esc(j.name)+'</strong><small>'+esc([j.target,status(j),m.dateLabel(j.at)].filter(Boolean).join(' · '))+'</small>';
           row.append(title);
           const draft=ctx.data.drafts.find(d=>d.id===j.draftId&&!d.archived);
           if(draft)row.append(btn('打开简历',()=>ctx.openResume(draft),'text'));
@@ -165,7 +171,7 @@ function watchJobs(ctx,box,filter=null,batch=''){
                 if(live()&&data.candidate)candidates(ctx,data.candidate,j,true);
               }catch(e){report(e);}
             },'primary'));
-            else title.textContent+=' · '+labels[summary.state];
+            else title.querySelector('small').textContent+=' · '+labels[summary.state];
           }
           if(j.state==='running'){
             const bar=document.createElement('progress');bar.max=j.total;bar.value=j.done+j.failed;row.append(bar);
@@ -187,28 +193,36 @@ function watchJobs(ctx,box,filter=null,batch=''){
           if(!batch)row.append(btn('移除',()=>remove(j).catch(report),'text'));
           rows.push(row);
         }
-        box.replaceChildren(...(rows.length?rows:['暂无匹配记录']));
+        if(!rows.length&&!query&&!state&&!batch){
+          box.innerHTML='<div class="import-empty"><h3>还没有导入记录</h3><p>点击右上角「导入材料」，选择简历、课程报告或证书。解析后可在这里核对原文。</p></div>';
+        }else box.replaceChildren(...(rows.length?rows:['暂无匹配记录，请更换关键词或状态。']));
       }
       if(results.some(s=>s.state==='running')||jobs.some(j=>j.state==='running'&&(!batch||j.id===batch)))setTimeout(poll,850);
     }catch(e){report(e);}
   }
   poll();
 }
-function records(ctx){
-  const p=panel(ctx,'资料管理','<h3>文件导入</h3><p>从作业、证书或已有简历提取文字，核对后生成新稿。</p><div class="actions wrap source-actions"></div><div class="job-list"></div><h3>备份与恢复</h3><p>备份包含简历、经历、模板和分步草稿，不含密钥、导入记录及源文件。请妥善保管。</p>');
-  p.querySelector('.source-actions').append(btn('导入材料',()=>imports(ctx),'primary','upload'),btn('模型与密钥',configure));
+function records(){
+  location.hash='library/imports';
+}
+function historyView(ctx,p){
   const list=p.querySelector('.job-list');
-  list.insertAdjacentHTML('beforebegin','<div class="job-filter"><input type="search" placeholder="搜索文件、目录或岗位" aria-label="搜索导入记录"><select aria-label="导入状态"><option value="">全部状态</option><option value="running">解析中</option><option value="failed">有失败项</option><option value="done">可核对</option><option value="created">已生成</option></select></div>');
+  list.insertAdjacentHTML('beforebegin','<div class="job-filter"><input type="search" placeholder="搜索文件、目录或岗位" aria-label="搜索导入记录"><select aria-label="导入状态"><option value="">全部状态</option><option value="running">解析中</option><option value="failed">有失败项</option><option value="done">可核对</option><option value="collected">已存入经历库</option><option value="created">已生成</option></select></div>');
   const filter=p.querySelector('.job-filter');
   filter.oninput=()=>watchJobs(ctx,list,filter);
   watchJobs(ctx,list,filter);
-  p.add('下载备份',()=>downloadBlob(new Blob([JSON.stringify({...ctx.data,imports:undefined})],{type:'application/json'}),'简历工坊备份.json'));
-  p.add('恢复备份',()=>backup(ctx,p));
 }
 export function mount(ctx){
   const {root,page,current,data}=ctx;
+  const preferences=btn('设置',()=>configure({
+    data,
+    download:()=>downloadBlob(new Blob([JSON.stringify({...data,imports:undefined})],{type:'application/json'}),'简历工坊备份.json'),
+    restore:(close,report)=>backup(ctx,close,report)
+  }),'text','settings');
+  preferences.classList.add('open-settings');
+  root.querySelector('.user-tools').prepend(preferences);
   if(page==='workbench'){
-    workbench(ctx,{records,reviewFiles,match,imports,configure,refreshQueue});
+    workbench(ctx,{records,reviewFiles,match,imports,refreshQueue});
     const area=root.querySelector('.workbench');
     let revision=data.revision;
     ctx.dialog.onclose=()=>{
@@ -219,8 +233,22 @@ export function mount(ctx){
     root.querySelector('.editor-heading .actions').prepend(btn('岗位匹配',()=>match(ctx,current()),'outline'));
   }
   if(page==='library'||page==='home'){
-    root.querySelector('.user-tools').prepend(btn('资料管理',()=>records(ctx),'text'));
-    const target=root.querySelector('.library .page-heading,.collection-heading .actions,.starters .section-head');
+    if(page==='library'){
+      const history=root.querySelector('.import-history');
+      const head=root.querySelector('.library .page-heading');
+      head.insertAdjacentHTML('afterend',`<nav class="library-tabs" aria-label="经历库视图">
+        <a href="#library" ${history?'':'aria-current="page"'}>我的经历</a>
+        <a href="#library/imports" ${history?'aria-current="page"':''}>导入记录</a></nav>`);
+      if(history){
+        historyView(ctx,history);
+        head.append(btn('导入材料',()=>imports(ctx),'primary','upload'));
+        ctx.dialog.onclose=()=>{
+          if(history.isConnected&&!ctx.dialog.open)watchJobs(ctx,history.querySelector('.job-list'),history.querySelector('.job-filter'));
+        };
+        return;
+      }
+    }
+    const target=root.querySelector('.library .page-heading,.starters .section-head');
     if(target){
       const upload=btn('导入材料',()=>imports(ctx),'outline','upload');
       const existing=target.querySelector('[data-action=library-new]');
@@ -334,7 +362,7 @@ function reviewFiles(ctx,job){
     if(!files.length)return p.report('请至少选择一份材料。');
     if(!access.model||access.saved&&!session.saved?.some(s=>s.provider===access.provider))return p.report('请在模型设置中填写密钥和模型，或选择手动整理。');
     const b=e.currentTarget;
-    b.disabled=true;p.report(job.temporary?'临时汇总中，请勿关闭。':'正在汇总，关闭后可从工作台的资料管理继续核对。');
+    b.disabled=true;p.report(job.temporary?'临时汇总中，请勿关闭。':'正在汇总，关闭后可从工作台的导入记录继续核对。');
     try{
       if(job.temporary){
         const result=await api('extract',{...access,files,target:target.value});
@@ -359,7 +387,7 @@ function reviewFiles(ctx,job){
 }
 function candidates(ctx,c,job,fromModel=false){
   const items=c.items||[];
-  const p=panel(ctx,'确认新稿内容',`<p>核对姓名、成果和日期。取消勾选可跳过该条，原有简历不会被修改。</p>
+  const p=panel(ctx,'核对导入内容',`<p>仅存入经历库时，只保存勾选的经历和来源，跳过个人资料。生成新简历时会使用左侧资料。</p>
     <p>${esc((c.warnings||[]).join(' '))}</p>
     <div class="candidate-profile"><h3>基本资料</h3><div class="form-grid">${Object.keys(c.profile||{}).filter(k=>Object.hasOwn(m.fields,k)).map(k=>`<label class="field">${m.fields[k]}<input data-profile="${k}" value="${esc(c.profile[k])}"></label>`).join('')}</div>
     ${['summary','skills','awards'].map(k=>`<label class="field">${m.sections[k]}<textarea data-part="${k}" rows="2">${esc(k==='summary'?c.summary||'':(c[k]||[]).join('\n'))}</textarea></label>`).join('')}
@@ -370,7 +398,7 @@ function candidates(ctx,c,job,fromModel=false){
     <input data-title aria-label="名称" placeholder="项目名称或实习单位" value="${esc(item.organization||item.title)}">
     <div class="form-grid"><input data-role aria-label="角色" placeholder="角色或岗位" value="${esc(item.role)}"><input data-date aria-label="时间" placeholder="起止时间" value="${esc([item.start,item.end].filter(Boolean).join(' – '))}"></div>
     <textarea aria-label="经历正文" rows="5">${esc(item.text)}</textarea></section>`).join('')}</div>`,true);
-  p.add('生成新简历',async e=>{
+  async function accept(onlyLibrary){
     const profile=Object.fromEntries([...p.querySelectorAll('[data-profile]')].map(el=>[el.dataset.profile,el.value.trim()]));
     const draft=m.draft(profile.target||'导入的简历',profile);
     const library=[];
@@ -386,18 +414,37 @@ function candidates(ctx,c,job,fromModel=false){
       const original=items[Number(row.dataset.index)];
       const trace={sourceFile:original.file||'',sourceQuote:original.evidence||'',importId:job.id};
       if(!raw)return p.report('请填写正文或取消勾选空白经历。');
-      if(k==='internship'||k==='projects')draft.rows[k].push({...m.row(k),...trace,title,role,date,text:raw});
+      if(onlyLibrary){
+        const type=k==='projects'?'personal':k;
+        const source={...m.experience(type),...trace,title,role,raw:[date,raw].filter(Boolean).join('\n')};
+        if(source.raw.length>7000)return p.report('单条经历最多 7000 字，请先精简正文。');
+        if(![...ctx.data.library,...library].some(v=>v.type===type&&v.raw===source.raw&&v.title===title&&v.role===role))library.push(source);
+      }else if(k==='internship'||k==='projects')draft.rows[k].push({...m.row(k),...trace,title,role,date,text:raw});
       else{
         const source={...m.experience(k),...trace,title,role,raw:[date,raw].filter(Boolean).join('\n')};
-        library.push(source);draft.entries.push({...m.resumeEntry(source,[role,source.raw].filter(Boolean).join('\n')),confirmed:false});
+        const same=[...ctx.data.library,...library].find(v=>v.type===k&&v.raw===source.raw&&v.title===title&&v.role===role&&v.importId===job.id);
+        if(!same)library.push(source);
+        draft.entries.push({...m.resumeEntry(same||source,[role,source.raw].filter(Boolean).join('\n')),confirmed:false});
       }
     }
-    const b=e.currentTarget;b.disabled=true;
-    const imports=(ctx.data.imports||[]).map(v=>v.id===job.id?{...v,target:profile.target||'',draftId:draft.id}:v);
-    if(await ctx.save({imports,drafts:[draft,...ctx.data.drafts],library:[...library,...ctx.data.library]})){
-      if(fromModel)await task('forget',job.id).catch(()=>ctx.notify('已生成简历，后台记录稍后过期。'));
-      ctx.openResume(draft);
+    if(onlyLibrary&&!library.length)return p.report('没有可新增的经历。请勾选内容，已存在的相同经历会自动跳过。');
+    const controls=p.querySelectorAll('.footer-tools button');
+    controls.forEach(b=>b.disabled=true);
+    const imports=(ctx.data.imports||[]).map(v=>v.id===job.id?{...v,target:profile.target||v.target||'',...(onlyLibrary?{collected:true}:{draftId:draft.id})}:v);
+    const changes={imports,library:[...library,...ctx.data.library]};
+    if(!onlyLibrary)changes.drafts=[draft,...ctx.data.drafts];
+    if(await ctx.save(changes)){
+      if(fromModel&&!onlyLibrary)await task('forget',job.id).catch(()=>ctx.notify('已生成简历，后台记录稍后过期。'));
+      if(!onlyLibrary)return ctx.openResume(draft);
+      ctx.closeDialog();
+      if(location.hash==='#library')ctx.render();
+      else location.hash='library';
+      ctx.notify('已存入 '+library.length+' 条经历');
+    }else{
+      controls.forEach(b=>b.disabled=false);
+      p.report('未能保存，请检查存储空间。');
     }
-    else{b.disabled=false;p.report('未能保存，请检查存储空间。');}
-  },'primary');
+  }
+  if(items.length)p.add('仅存入经历库',()=>accept(true),'outline');
+  p.add('生成新简历',()=>accept(false),'primary');
 }

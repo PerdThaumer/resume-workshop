@@ -1,5 +1,5 @@
 import * as model from './model.js';
-import {session,persist,decorate,onInterviewAccepted,discardInterview} from './services.js';
+import {session,persist,retryPersist,decorate,onInterviewAccepted,discardInterview} from './services.js';
 import * as view from './views.js';
 import {icon,esc,button,input,downloadBlob,setupHints,watchSections,confirmRemoval} from './ui.js';
 import {paginate,showPages,imageData,hasPreviewContent} from './preview.js';
@@ -89,14 +89,15 @@ function showSaveError(message){
     banner.setAttribute('role','alert');
     document.body.prepend(banner);
   }
-  banner.innerHTML=esc(message)+button('下载当前资料备份','backup',{kind:'outline'});
+  banner.innerHTML=esc(message)+button('下载当前资料备份','backup',{kind:'outline'})+
+    (storageBlocked?'':button('重试保存','retry-save',{kind:'outline'})+button('载入最新版本','reload-save',{kind:'outline'}));
   if(dialog.open)notify(message,true);
 }
 function stale(raw){
   if(!raw)return Boolean(revision);
   return JSON.parse(raw).revision!==revision;
 }
-const conflict='另一窗口已更新资料，保存已暂停。请先备份本页修改，再刷新读取最新资料。';
+const conflict='另一窗口已更新资料。请下载备份或载入最新版本。';
 function save(changes={}) {
   if(storageBlocked)return;
   if(session.id){
@@ -214,7 +215,7 @@ function render(openShape='') {
   const pages={
     home:()=>view.home(data,allTemplates(),filter),
     workbench:()=>'<div class="workbench"></div>',
-    library:()=>view.libraryView(data.library,data.drafts,libraryFilter),
+    library:()=>view.libraryView(data.library,data.drafts,libraryFilter,extensions&&location.hash==='#library/imports'),
     templates:()=>view.templateCenter(gallery(),data.drafts,templateSource,templateGroup,data.custom.length),
     wizard:()=>view.wizardView(w(),data.library.length>0),
     editor:()=>view.editorView(current(),panel,undo.get(activeId)?.length,allTemplates(),redo.get(activeId)?.length)
@@ -251,7 +252,7 @@ function render(openShape='') {
     paintTemplates();
   }
   if(page==='wizard'){updateReviewCount();guidePreview();}
-  if(page==='library'&&data.library.length)inspectMaterial();
+  if(page==='library'&&root.querySelector('.material-detail')&&data.library.length)inspectMaterial();
   const recent=root.querySelector('.recent-paper');
   if(recent){
     const resume=data.drafts.find(item=>item.id===recent.dataset.id);
@@ -699,7 +700,19 @@ function paintTemplates(){
       },{timeout:200});
       return;
     }
-    const layout=layoutFor(source,template);
+    const card=sheet.closest('.template-card');
+    let layout;
+    try{
+      layout=layoutFor(source,template);
+      if(card){card.dataset.action='template-preview';card.classList.remove('preview-error');}
+    }catch(e){
+      if(!card)throw e;
+      card.classList.add('preview-error');
+      card.dataset.action='template-retry';
+      sheet.replaceChildren();
+      card.querySelector('.sheet-count').textContent='预览失败，点击重试';
+      return;
+    }
     if(page==='templates')stacks.push({sheet,pages:[...layout.pages.children]});
     sheet.replaceChildren(layout.pages.firstElementChild);
     const count=sheet.closest('.template-card')?.querySelector('.sheet-count');
@@ -1013,12 +1026,25 @@ function selectSample(id){
   if(document.activeElement===document.body)root.querySelector('.sample-stage').focus({preventScroll:true});
 }
 const actions={
+  'template-retry'(){paintTemplates();},
   'expand-sample'(){actions['template-preview'](root.querySelector('.deck-page[data-slot=center]').dataset.id);},
   'draft-delete'(id){askDelete('drafts',id);},
   'library-delete'(id){askDelete('library',id);},
   'confirm-delete':deleteRecord,
   'sample-source'(){selectSample(null);},
   'sample-layout'(id){selectSample(id);},
+  async 'retry-save'(){
+    try{
+      const saved=session.id?await retryPersist(data,showSaveError):save();
+      if(saved){showSaveError('');notify('修改已保存');}
+    }catch(e){showSaveError(e.message);}
+  },
+  'reload-save'(){
+    if(!confirm('先下载本页备份并载入最新版本？未保存的修改只能从备份中恢复。'))return;
+    actions.backup();
+    showSaveError('');
+    location.reload();
+  },
   backup(){
     downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'简历工坊资料备份.json');
   },

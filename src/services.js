@@ -11,14 +11,24 @@ async function request(path,data={},signal){
 }
 export const session=await request('session').catch(()=>({offline:true}));
 const channel=new BroadcastChannel('workshop-account');
-let pending=Promise.resolve(), dirty=0, failure;
+let pending=Promise.resolve(), dirty=0, failure,failedBase;
+export async function retryPersist(data,onError){
+  await pending;
+  if(!failure)return true;
+  const remote=await request('session');
+  if(remote.id!==session.id)throw Error('账号已变更，请先下载备份。');
+  const latest=remote.raw?JSON.parse(remote.raw).revision:undefined;
+  if(latest!==failedBase&&latest!==failure.revision)throw Error('另一窗口已有新版本，请先下载备份，再载入最新资料。');
+  failure=null;
+  return persist(data,latest,onError);
+}
 export function persist(data,previous,onError){
   const snapshot=structuredClone(data);
   dirty++;
   pending=pending.then(async()=>{
     if(failure)return;
     try{await request('save',{id:session.id,previous,data:snapshot});}
-    catch(e){failure=e;onError('账号资料未保存。'+e.message);}
+    catch(e){failedBase=previous;failure=e;failure.revision=snapshot.revision;onError('账号资料未保存。'+e.message);}
   }).finally(()=>dirty--);
   return pending.then(()=>!failure);
 }
@@ -107,9 +117,34 @@ const ready=()=>Boolean(managed()||secret||cached());
 export function modelAccess(){
   return {provider,model,...access()};
 }
-export function configure(){
-  show('模型与密钥',settings()+'<div class="dialog-actions">'+control('完成','apply-settings','primary')+'</div>');
+export function configure(options={}){
+  const {data,download,restore}=options;
+  const sections=[['model','模型服务','chat'],['account','账号与登录','profile'],['data','备份与恢复','folder']];
+  const modelPane=settings()+'<div class="dialog-actions">'+control('应用并关闭','apply-settings','primary')+'</div>';
+  if(!data)show('模型与密钥',modelPane);
+  else{
+    show('设置',`<div class="preferences">
+      <nav aria-label="设置类别">${sections.map(([id,label,symbol])=>`<button data-pref="${id}" aria-pressed="${id==='model'}">${icon(symbol,18)}${label}</button>`).join('')}</nav>
+      <section data-pane="model"><h3>模型服务</h3><p>用于对话起草、材料汇总和内容修改。手动编辑与岗位关键词分析无需密钥。</p>${modelPane}</section>
+      <section data-pane="account" hidden><h3>${session.id?esc(session.email):'访客工作区'}</h3>
+        <p>${session.id?'当前简历和经历保存在本机账号中。退出后可再次登录。':'访客资料保存在当前浏览器。更换浏览器、端口或清除网站数据前，请先下载备份。'}</p>
+        ${control(session.id?'管理账号':'登录','login','primary')} ${session.id?'':control('注册','register','outline')}</section>
+      <section data-pane="data" hidden><h3>备份与恢复</h3>
+        <dl>${[['简历',data.drafts.length],['经历',data.library.length],['自定义模板',data.custom.length]].map(([label,count])=>`<div><dt>${label}</dt><dd>${count}</dd></div>`).join('')}</dl>
+        <p>备份包含简历、版本、经历、模板和填写进度，不含密钥、导入任务与原文件。请妥善保管个人资料。</p>
+        <button class="button primary" data-download>下载备份</button>
+        <h4>从备份合并</h4><p>选取 JSON 文件，核对差异后再决定保留、另存或替换。</p>
+        <button class="button outline" data-restore>选择备份文件</button></section></div>`);
+    for(const item of box.querySelectorAll('[data-pref]'))item.onclick=()=>{
+      for(const tab of box.querySelectorAll('[data-pref]'))tab.setAttribute('aria-pressed',String(tab===item));
+      for(const pane of box.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==item.dataset.pref;
+      error('');
+    };
+    find('[data-download]').onclick=download;
+    find('[data-restore]').onclick=()=>restore(()=>box.close(),error);
+  }
   wireSettings();find('.credentials').open=true;
+  if(data)find('.advanced-model').open=true;
 }
 
 const access=()=>managed()?{}:secret?{key:secret}:{id:session.id,saved:true};
@@ -134,7 +169,8 @@ function keyOptions(){
   find('.key-actions').innerHTML=(session.id?control(exists?'替换账号密钥':'保存到账号','save-key','primary'):'')+
     (find('[data-service=back-account]')?'':control('本页使用','remember','outline'))+(exists?control('移除账号密钥','remove-key','text delete-link'):control('清除密钥','forget'));
   find('#ai-key').closest('label').hidden=managed();
-  find('.advanced-model').open=['豆包','自定义','Ollama'].includes(provider);
+  if(find('.preferences')&&provider==='豆包')find('.key-info').textContent+=' 豆包请填写火山方舟模型名称或接入点 ID。';
+  find('.advanced-model').open=!!find('.preferences')||['豆包','自定义','Ollama'].includes(provider);
   find('#ai-model').disabled=provider==='共享服务';
   if(managed()){
     find('.key-info').textContent=provider==='共享服务'?'由部署者提供，使用共享额度。':'使用服务所在电脑的 Ollama，无需密钥。';
@@ -523,7 +559,7 @@ box.onclick=async e=>{
     secret=find('#ai-key').value.trim();model=find('#ai-model').value.trim();
     if(!ready()||!model)return error('请填写模型和 API Key。');
     keyOptions();
-    error('');find('details').open=false;
+    error('');if(!find('.preferences'))find('details').open=false;
     find('#interview-answer')?.focus();
   }
   if(action==='generate')generate(btn);

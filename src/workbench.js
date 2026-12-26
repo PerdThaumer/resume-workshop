@@ -1,7 +1,7 @@
 import {esc,icon} from './ui.js';
 import {templates,types,reachable,dateLabel} from './model.js';
 import {hasPreviewContent,paginate} from './preview.js';
-import {session,modelAccess} from './services.js';
+
 import {visibleResumeText} from './match.js';
 
 const byRecent=(a,b)=>b.updated.localeCompare(a.updated);
@@ -42,9 +42,9 @@ export function workbench(ctx,ops,selectedId){
   const metric=(label,n,attr,symbol)=>`<button ${attr}>${icon(symbol,19)}<span>${label}</span><strong>${n}</strong>${icon('arrow',16)}</button>`;
   const area=root.querySelector('.workbench');
   area.innerHTML=`<header class="wb-head"><h1>工作台</h1><div class="actions wrap">
-    <button class="button outline" data-wb="settings">${icon('key',16)}<span></span></button>
+
     ${latest?`<button class="button outline" data-action="start">${icon('pencil',16)}${data.wizard?'继续填写 · '+['基本资料','校园经历','补充问题','核对内容'][data.wizard.step]:'从经历生成'}</button>
-    <button class="button outline" data-action="blank">${icon('plus',16)}新建空白</button>`:'<button class="button outline" data-wb="jobs">资料管理</button>'}
+    <button class="button outline" data-action="blank">${icon('plus',16)}新建空白</button>`:'<button class="button outline" data-wb="jobs">导入记录</button>'}
     ${latest?'<button class="button primary" data-wb="import">'+icon('upload',16)+'导入材料</button>':''}
   </div></header>
   <div class="wb-queue" aria-live="polite"></div>
@@ -63,7 +63,7 @@ export function workbench(ctx,ops,selectedId){
   </div>
   <div class="wb-stats">${metric('进行中简历'+(data.drafts.length>active.length?'（共 '+data.drafts.length+'）':''),active.length,tool('drafts'),'logo')}${metric('待核对经历',pending,pending?tool('pending'):'disabled','history')}${metric('经历资料',entries.length,tool('library'),'folder')}${metric('导入记录',jobs.length,tool('jobs'),'upload')}</div>
   <div class="wb-lists">
-    <section><header><h2>最近导入</h2><button data-wb="jobs">资料管理 ${icon('arrow',15)}</button></header>
+    <section><header><h2>最近导入</h2><button data-wb="jobs">导入记录 ${icon('arrow',15)}</button></header>
       ${jobs.slice(0,6).map((j,i)=>row('folder',j.files[0].name,(j.target?j.target+' · ':'')+j.files.length+' 份文件 · '+dateLabel(j.at),tool('job'+i))).join('')||'<p>导入后可在这里重新核对提取的文字。</p>'}</section>
     <section><header><h2>最近经历</h2><button data-wb="library">经历库 ${icon('arrow',15)}</button></header>
       ${entries.slice(0,4).map(e=>row('pencil',e.title||types[e.type],types[e.type]+' · '+dateLabel(e.updated)+' · '+e.raw,action('library-edit',e.id))).join('')||row('plus','记录第一段经历','课程作业、社团活动、竞赛或个人项目',action('library-new'))}</section>
@@ -102,13 +102,7 @@ export function workbench(ctx,ops,selectedId){
     area.classList.remove('receiving');
     if(e.dataTransfer.files.length)ops.imports(ctx,Array.from(e.dataTransfer.files));
   };
-  function updateModel(){
-    const a=modelAccess();
-    const ready=a.key||session.saved?.some(s=>s.provider===a.provider)||['共享服务','Ollama'].includes(a.provider);
-    area.querySelector('[data-wb=settings] span').textContent=ready?a.provider+' · 模型设置':'配置 AI 服务';
-  }
-  updateModel();
-  const handlers={settings:()=>{ops.configure();document.querySelector('#services').addEventListener('close',updateModel,{once:true});},
+  const handlers={
     import:()=>ops.imports(ctx),jobs:()=>ops.records(ctx),match:()=>ops.match(ctx,latest),review:()=>openSection(latest,'entries'),
     templates:()=>location.hash='templates/'+latest.id,drafts:()=>location.hash='home',library:()=>location.hash='library',pending:()=>openSection(waiting[0],'entries')};
   for(const b of area.querySelectorAll('[data-wb]')){
