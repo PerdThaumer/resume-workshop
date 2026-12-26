@@ -1,3 +1,4 @@
+import {deliveryChecks,normalizeDraft} from './src/model.js';
 import {sourceStore} from './server/sources.mjs';
 import {importQueue} from './server/jobs.mjs';
 import {chatEndpoint,extractResume,testModelSettings} from './server/providers.mjs';
@@ -104,6 +105,10 @@ export function createApi(origin,port,{file=process.env.WORKSHOP_DB || join(home
         if(path==='jobs')try{return send(200,queue());}
         catch(e){return send(400,e.status||/任务|批次/.test(e.message)?e.message:'导入任务处理失败。');}
       }
+      if(path==='storage'){
+        if(!user||b.id!==user.id)return send(401,'请重新登录。');
+        return send(200,db.prepare('SELECT count(*) AS files,coalesce(sum(length(value)),0) AS bytes FROM sources WHERE owner=? AND expires IS NULL').get(user.id));
+      }
       if(path==='source'){
         if(!user||b.id!==user.id)return send(401,'请重新登录。');
         const file=sources.get(user.id,vaultKey(),b.source);
@@ -122,7 +127,7 @@ export function createApi(origin,port,{file=process.env.WORKSHOP_DB || join(home
       }
       if(path==='word'){
         const {buildResumeDocx}=await import('./server/docx.mjs');
-        if(!b.draft?.profile||b.draft.entries?.some(e=>!e.confirmed))return send(400,'请核对简历。');
+        if(!b.draft?.profile||deliveryChecks(normalizeDraft(b.draft)).some(i=>i.required))return send(400,'请核对简历。');
         const doc=await buildResumeDocx(b.draft);
         return res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}).end(doc);
       }

@@ -58,6 +58,11 @@ test('账号隔离、版本冲突、注销全部会话和 AI 请求边界',async
   assert.equal(await download.text(),'活动策划');
   const data={imports:[{files:[sourceFile]}],schema:1,revision:'one',drafts:[{name:'私有'}],library:[],custom:[]};
   await call('save',{id,data},first);
+  const usage=await call('storage',{id},first);
+  assert.equal(usage.files,1);
+  assert.ok(usage.bytes>=Buffer.byteLength('活动策划'));
+  await call('storage',{id},other,401);
+  assert.equal((await call('storage',{id:otherId},other)).files,0);
   await call('save',{id,data},other,401);
   await call('save',{id,data:{...data,revision:'two'}},second,409);
   assert.equal((await call('session',{},other)).raw,null);

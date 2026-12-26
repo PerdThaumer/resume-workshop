@@ -64,10 +64,9 @@ function account(mode){
   if(session.offline)return show('无法连接账号服务','<p>请启动新版简历工坊服务后刷新页面。</p>');
   if(session.id&&mode!=='delete'){
     const g=guest().data;
-    const canImport=!session.raw&&(g.drafts.length||g.library.length||g.custom.length||g.wizard);
+    const canImport=!session.raw&&(g.drafts.length||g.library.length||g.custom.length||g.wizard||g.trash?.length);
     show('我的账号',`<h3>${esc(session.email)}</h3><p>简历、经历、版本和模板保存在这台电脑的账号中。退出后回到访客空间。</p>
       ${canImport?'<p>可以一次性复制此浏览器的访客资料，原件仍会保留。请确认资料属于你。</p>'+control('复制访客资料到账号','import','outline'):''}
-      <div class="account-keys">${icon('key',22)}<div><strong>AI 密钥</strong><p>${esc(session.saved?.map(s=>s.provider).join('、')||'尚未保存服务商密钥')}</p></div>${control('管理密钥','manage-keys','outline')}</div>
       <div class="dialog-actions">${control('注销账号','delete','text delete-link')}${control('退出登录','logout','outline')}</div>`);
     return;
   }
@@ -117,27 +116,47 @@ const ready=()=>Boolean(managed()||secret||cached());
 export function modelAccess(){
   return {provider,model,...access()};
 }
+function showStorage(data,area){
+  const format=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(2)+' MB';
+  const size=value=>new Blob([JSON.stringify(value)]).size;
+  const versions=data.drafts.flatMap(r=>r.history);
+  const trash=data.trash||[];
+  const files=(data.imports||[]).flatMap(j=>j.files||[]).filter(f=>f.source);
+  const usage=items=>items.length?format(size(items)):'0 B';
+  area.innerHTML=`<summary>工作区数据约 ${format(size(data))} · 查看占用</summary>
+    <p>历史版本（${versions.length}）　${usage(versions)}</p>
+    <p>回收站（${trash.length}）　${usage(trash)}</p>
+    <p>导入记录　${usage(data.imports||[])}</p>
+    <p data-source-usage>另存原件　${files.length} 份</p>
+    <small>按工作区 JSON 估算，原件单独统计。清理回收站前请先恢复需要保留的稿件。</small>`;
+  if(session.id){
+    const label=area.querySelector('[data-source-usage]');
+    request('storage',{id:session.id}).then(r=>{
+      label.textContent='另存原件（'+r.files+'）　'+format(r.bytes)+'（加密后）';
+    }).catch(()=>{label.textContent+=' · 暂时无法统计大小';});
+  }
+}
 export function configure(options={}){
   const {data,download,restore}=options;
-  const sections=[['model','模型服务','chat'],['account','账号与登录','profile'],['data','备份与恢复','folder']];
+  const sections=[['model','模型服务','chat'],['data','备份与恢复','folder']];
   const modelPane=settings()+'<div class="dialog-actions">'+control('应用并关闭','apply-settings','primary')+'</div>';
   if(!data)show('模型与密钥',modelPane);
   else{
     show('设置',`<div class="preferences">
       <nav aria-label="设置类别">${sections.map(([id,label,symbol])=>`<button data-pref="${id}" aria-pressed="${id==='model'}">${icon(symbol,18)}${label}</button>`).join('')}</nav>
       <section data-pane="model"><h3>模型服务</h3><p>用于对话起草、材料汇总和内容修改。手动编辑与岗位关键词分析无需密钥。</p>${modelPane}</section>
-      <section data-pane="account" hidden><h3>${session.id?esc(session.email):'访客工作区'}</h3>
-        <p>${session.id?'当前简历和经历保存在本机账号中。退出后可再次登录。':'访客资料保存在当前浏览器。更换浏览器、端口或清除网站数据前，请先下载备份。'}</p>
-        ${control(session.id?'管理账号':'登录','login','primary')} ${session.id?'':control('注册','register','outline')}</section>
       <section data-pane="data" hidden><h3>备份与恢复</h3>
+        ${session.id?'':'<p>访客资料保存在当前浏览器。切换设备、端口或清除网站数据前，请先下载备份。</p>'}
         <dl>${[['简历',data.drafts.length],['经历',data.library.length],['自定义模板',data.custom.length]].map(([label,count])=>`<div><dt>${label}</dt><dd>${count}</dd></div>`).join('')}</dl>
-        <p>备份包含简历、版本、经历、模板和填写进度，不含密钥、导入任务与原文件。请妥善保管个人资料。</p>
+        <details class="storage-usage"></details>
+        <p>备份包含简历、版本、经历、模板和填写进度，不含回收站、密钥、导入任务与原文件。请妥善保管个人资料。</p>
         <button class="button primary" data-download>下载备份</button>
         <h4>从备份合并</h4><p>选取 JSON 文件，核对差异后再决定保留、另存或替换。</p>
         <button class="button outline" data-restore>选择备份文件</button></section></div>`);
     for(const item of box.querySelectorAll('[data-pref]'))item.onclick=()=>{
       for(const tab of box.querySelectorAll('[data-pref]'))tab.setAttribute('aria-pressed',String(tab===item));
       for(const pane of box.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==item.dataset.pref;
+      if(item.dataset.pref==='data')showStorage(data,find('.storage-usage'));
       error('');
     };
     find('[data-download]').onclick=download;
@@ -167,7 +186,7 @@ function keyOptions(){
   find('.key-info').textContent=exists?'已加密保存到本机账号。移除后，其他登录窗口也将无法继续使用该密钥。':
     session.id?'默认仅本页使用。保存到账号后，下次登录会自动使用该密钥和模型。':'访客密钥刷新后清除。登录后可选择保存到本机账号。';
   find('.key-actions').innerHTML=(session.id?control(exists?'替换账号密钥':'保存到账号','save-key','primary'):'')+
-    (find('[data-service=back-account]')?'':control('本页使用','remember','outline'))+(exists?control('移除账号密钥','remove-key','text delete-link'):control('清除密钥','forget'));
+    (find('[data-service=apply-settings]')?'':control('本页使用','remember','outline'))+(exists?control('移除账号密钥','remove-key','text delete-link'):control('清除密钥','forget'));
   find('#ai-key').closest('label').hidden=managed();
   if(find('.preferences')&&provider==='豆包')find('.key-info').textContent+=' 豆包请填写火山方舟模型名称或接入点 ID。';
   find('.advanced-model').open=!!find('.preferences')||['豆包','自定义','Ollama'].includes(provider);
@@ -212,6 +231,10 @@ async function storeKey(remove){
     find('.key-info').textContent=remove?'已从本机账号移除 '+provider+' 密钥。':'已保存到本机账号，下次登录时自动使用。';
   }catch(e){if(input.isConnected)find('.key-error').textContent=e.message;}
   finally{working=false;busyControls.forEach(el=>el.disabled=false);}
+}
+export function reviewJob(source,job){
+  assistant(source,'match');
+  find('#ai-job').value=job;
 }
 function assistant(source,task,field){
   target=field;
@@ -542,11 +565,6 @@ box.onclick=async e=>{
   if(action==='dismiss')box.close();
   if(['register','login','delete'].includes(action))account(action);
   if(['logout','import'].includes(action))auth(action);
-  if(action==='manage-keys'){
-    show('管理 AI 密钥',settings()+`<div class="dialog-actions">${control('返回账号','back-account','outline')}</div>`);
-    wireSettings();find('details').open=true;return;
-  }
-  if(action==='back-account')return account('login');
   if(action==='save-key')return storeKey(false);
   if(action==='remove-key'){
     find('.key-actions').innerHTML=control('确认移除 '+provider+' 密钥','confirm-key','delete-confirm')+control('取消','keep-key','outline');

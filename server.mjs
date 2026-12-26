@@ -132,8 +132,9 @@ async function pdf(req,res) {
     console.error('PDF 导出失败', error.code || error.message);
     if (!res.headersSent) res.writeHead(500).end();
   } finally {
-    if (temp) await rm(temp,{recursive:true,force:true,maxRetries:4,retryDelay:300}).catch(()=>{});
+    // Each render owns its temp directory. Cleanup must not block the next print.
     printing = false;
+    if (temp) await rm(temp,{recursive:true,force:true,maxRetries:4,retryDelay:300}).catch(()=>{});
   }
 }
 

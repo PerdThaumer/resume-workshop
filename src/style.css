@@ -893,7 +893,7 @@ body:has(dialog[open]) #notice{bottom:auto;top:4px}
   .app-shell :is(.button,.user-tools button,.sidebar nav a,.filter-tab,.example-tabs button){border-radius:7px}
   .app-shell .sidebar nav a::before{border-radius:6px}
   .app-shell .sidebar nav a[aria-current]::before{background:#edf0f4}
-  .app-shell .sidebar nav a[aria-current],.app-shell .user-tools [data-tool=ai]{color:#152538}
+  .app-shell .sidebar nav a[aria-current]{color:#152538}
   .app-shell .user-tools [data-tool=account]{background:#152538;color:white}
   .app-shell .user-tools button:hover{opacity:.82}
   .app-shell :is(.page-heading h1,.collection-heading h2,.recent-copy h1,.editing h2){letter-spacing:-.045em;font-weight:720}
@@ -944,23 +944,15 @@ body:has(dialog[open]) #notice{bottom:auto;top:4px}
 
 @media screen {
   .sidebar .user-tools [data-tool=account]{display:inline-flex;gap:6px;align-items:center}
-  .account-keys{display:flex;gap:12px;align-items:center;border-block:1px solid var(--line);margin-top:20px;padding:18px 0}
-  .account-keys .button{margin-left:auto;flex:none}
-  .account-keys p{font-size:14px;margin-top:5px;color:var(--muted)}
   #services .key-actions{gap:8px;margin-top:14px;flex-wrap:wrap}
   #services .key-actions .button{min-height:36px;padding:8px 12px;font-size:14px;border-radius:8px}
   #services .key-info{line-height:1.7;color:var(--muted)}
   #services .key-error:not(:empty){margin-top:10px;color:#a33329}
   #services .credentials[open] summary{font-weight:650;color:var(--ink)}
   #services:not(.interview) .credentials[open]{padding:0 0 16px;border-bottom:1px solid var(--line)}
-  #services:has([data-service=back-account]) .credentials{border:0;padding:0;margin:0}
-  #services:has([data-service=back-account]) .credentials summary{display:none}
-  #services:has([data-service=back-account]) .key-actions{margin-top:22px}
   #services .credentials :is(input,select){border-radius:8px}
   .app-shell .draft-shortcuts button{padding-block:clamp(14px,1.9vh,22px)}
 }
 @media screen and (max-width:480px){
   .sidebar .user-tools [data-tool=account] svg{display:none}
-  .account-keys{flex-wrap:wrap}
-  .account-keys>svg{display:none}
 }

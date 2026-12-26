@@ -15,8 +15,9 @@ export function uid() {
 export const now = () => new Date().toISOString();
 export const copy = value => structuredClone(value);
 export const starterTypes = {course:'课程作业', club:'社团活动', contest:'竞赛', personal:'个人项目'};
-export const types={...starterTypes,internship:'实习经历'};
+export const types={...starterTypes,internship:'实习经历',research:'科研经历',award:'获奖情况',volunteer:'志愿服务',other:'其他'};
 export const examples = {
+  research:'整理实验记录，复核样本数据。',award:'参加校级设计比赛，获得二等奖。',volunteer:'协助社区组织图书捐赠活动。',other:'独立维护校友通讯。',
   internship:'在实习期间整理客户反馈，制作每周问题清单。',
   course:'小组做了校园二手交易原型，我负责访谈和页面。',
   club:'负责社团招新推文和报名整理，与同学协作完成现场签到。',
@@ -112,20 +113,98 @@ export function snapshot(resume, note='') {
   const content=copy(draftContent);
   return {id:uid(), at:now(), note, content};
 }
-export function changedSections(current,previous){
-  const groups={
-    '简历名称':['name'],'基本资料':['profile'],'校园经历':['entries'],'实习经历':['internship'],
-    '个人简介':['summary'],'详细条目':['rows'],'模块设置':['order','hidden','titles'],'模板与版式':['style'],'图形':['shapes']
-  };
-  return Object.keys(groups).filter(label=>groups[label].some(key=>
-    JSON.stringify(current[key])!==JSON.stringify(previous[key])));
+// Only pair unique candidates. Ambiguous records stay separate until explicitly paired.
+const cleanKey=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+function alignRows(left,right,key,manual={}){
+  const pairs=new Map(),taken=new Set();
+  function match(by){
+    const index=list=>{
+      const map=new Map();
+      for(const item of list){
+        const k=by(item);
+        if(k)map.set(k,map.has(k)?null:item);
+      }
+      return map;
+    };
+    const a=index(left.filter(x=>!pairs.has(x))),b=index(right.filter(x=>!taken.has(x)));
+    for(const [k,x] of a)if(x&&b.get(k)){pairs.set(x,b.get(k));taken.add(b.get(k));}
+  }
+  match(x=>x.id);
+  for(const x of left){
+    const y=right.find(y=>y.id===manual[key+':'+x.id]);
+    if(y&&!taken.has(y)&&!pairs.has(x)){pairs.set(x,y);taken.add(y);}
+  }
+  match(x=>x.source);
+  match(x=>x.title&&cleanKey(x.title)+'|'+cleanKey(x.date));
+  match(x=>cleanKey(x.text));
+  if(key==='shapes')match(x=>[x.type,x.page,x.x,x.y].join('/'));
+  return [...left.map(x=>[x,pairs.get(x)]),...right.filter(y=>!taken.has(y)).map(y=>[null,y])];
 }
-export function restore(resume, version) {
-  return normalizeDraft({...copy(version.content), archived:resume.archived, id:resume.id, history:[snapshot(resume,'恢复前的当前稿'),...resume.history], updated:now()});
+export function differences(before,after,manual={}){
+  const rows=[],candidates=[];
+  const add=(section,label,a='',b='',kind='正文')=>{
+    const left=String(a??''),right=String(b??'');
+    if(left!==right)rows.push({section,label,left,right,kind});
+  };
+  add('简历名称','简历名称',before.name,after.name);
+  for(const [k,label] of Object.entries(fields))
+    add(['school','major','grade','degree','gpa','rank','courses'].includes(k)?'教育背景':'基本资料',label,before.profile[k],after.profile[k]);
+  for(const k of ['summary','internship'])add(sections[k],sections[k],before[k],after[k]);
+  for(const [key,columns] of Object.entries({...groups,entries:{title:'名称',date:'时间',text:'正文'},shapes:{text:'文字'}})){
+    const items=r=>key==='shapes'?r.shapes:sectionItems(r,key);
+    const a=items(before),b=items(after),pairs=alignRows(a,b,key,manual);
+    const title=sections[key]||(key==='shapes'?'图形':'联系方式');
+    const added=pairs.filter(([l])=>!l).map(([,r])=>r);
+    const ordered=pairs.filter(([l,r])=>l&&r).map(([,r])=>r);
+    const shared=new Set(ordered),sorted=b.filter(r=>shared.has(r));
+    for(const [l,r] of pairs){
+      const prefix=title+' '+(l?a.indexOf(l)+1:b.indexOf(r)+1)+' · ';
+      const field=(name,fn,kind)=>add(title,prefix+name,l?fn(l):'',r?fn(r):'',kind);
+      if(!l||!r)field('条目',()=>l?'移除':'新增','状态');
+      if(l&&!r&&added.length&&key!=='shapes'){
+        const possible=added.filter(v=>cleanKey(v.title)&&cleanKey(v.title)===cleanKey(l.title)||similarMaterials({...l,title:'',raw:l.text||''},[{...v,title:'',raw:v.text||''}]).length);
+        if(possible.length)candidates.push({key:key+':'+l.id,label:prefix+(l.title||l.text||'').slice(0,40),possible});
+      }
+      if(l&&r&&ordered.indexOf(r)!==sorted.indexOf(r))add(title,prefix+'位置',a.indexOf(l)+1,b.indexOf(r)+1,'排版');
+      for(const [k,label] of Object.entries(columns))field(label,item=>item[k]);
+      if(l&&r){
+        if(l.source!==r.source)field('资料来源',x=>!x.source?'独立内容':x===l?'原关联资料':'新关联资料','关联');
+        if(l.confirmed!==r.confirmed)field('核对',x=>x.confirmed===false?'待核对':x.confirmed?'已确认':'无需核对','状态');
+        for(const [k,label] of Object.entries({sourceFile:'来源文件',sourceQuote:'原文证据',raw:'资料原文'}))field(label,x=>x[k],'关联');
+      }
+      if(key==='shapes'){
+        field('图形类型',x=>({rect:'矩形',image:'图片',line:'线条',text:'文本'})[x.type],'排版');
+        field('页码与坐标',x=>`第 ${x.page} 页 · (${x.x}, ${x.y})`,'排版');
+        field('尺寸',x=>x.w+' × '+x.h,'排版');
+        if(l&&r&&l.src!==r.src)field('图片',x=>!x.src?'无':x===l?'原图':'替换图片','排版');
+      }
+    }
+  }
+  for(const [key,label] of [['order','栏目顺序'],['hidden','隐藏栏目']]){
+    const format=r=>r[key].map(k=>sections[k]).join(' → ');
+    add('模块设置',label,format(before),format(after),'排版');
+  }
+  for(const k of Object.keys(sections))add('模块设置',sections[k]+'标题',before.titles?.[k],after.titles?.[k],'排版');
+  for(const [k,label] of Object.entries({name:'模板',color:'主题色',size:'字号',leading:'行距',layout:'版式'}))
+    add('模板与版式',label,before.style[k],after.style[k],'排版');
+  for(const [k,label] of Object.entries({text:'岗位描述',score:'覆盖率',matched:'已覆盖',missing:'未覆盖',source:'分析依据'}))
+    add('岗位匹配',label,before.match?.[k],after.match?.[k],'状态');
+  return {rows,candidates,sections:[...new Set(rows.map(row=>row.section))]};
+}
+export const changedSections=(a,b)=>differences(a,b).sections;
+export function restore(resume, version,{name=false,job=false}={}) {
+  const restored=copy(version.content);
+  restored.parentId=resume.parentId;
+  if(!name)restored.name=resume.name;
+  if(!job){
+    restored.profile.target=resume.profile.target;
+    restored.match=copy(resume.match??null);
+  }
+  return normalizeDraft({...restored, archived:resume.archived, id:resume.id, history:[snapshot(resume,'恢复前的当前稿'),...resume.history], updated:now()});
 }
 export function duplicate(resume, name) {
   const {history,...content}=resume;
-  return {...copy(content), id:uid(), name, archived:false, history:[], updated:now()};
+  return {...copy(content), id:uid(), parentId:resume.id, name, archived:false, history:[], updated:now()};
 }
 export function importTemplate(input) {
   if (!input || input.schema !== 1 || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 50 ||
@@ -138,3 +217,107 @@ export function importTemplate(input) {
   return {id:uid(),name:name.trim(),layout,color,size,leading,detail:'自定义模板'};
 }
 export const dateLabel = date => new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short'}).format(new Date(date));
+
+export function editState(r,rename=false){
+  if(rename)return {name:r.name};
+  const {id,history,archived,name,match,parentId,updated,...body}=r;
+  return copy(body);
+}
+export function uniqueName(name,drafts){
+  const base=name.trim()||'未命名简历';
+  const names=new Set(drafts.map(d=>d.name.trim()));
+  let next=base;
+  for(let i=2;names.has(next);i++)next=base+'（'+i+'）';
+  return next;
+}
+export const destinations={internship:'实习经历',projects:'项目经历',entries:'校园经历',awards:'获奖情况',custom:'自定义栏目',certificates:'语言与证书',skills:'技能与特长'};
+const defaults={course:'projects',personal:'projects',contest:'projects',club:'entries',internship:'internship',research:'custom',award:'awards',volunteer:'entries',other:'custom'};
+export function destination(item){
+  return Object.hasOwn(destinations,item.destination)?item.destination:defaults[item.type]||'entries';
+}
+export const sectionItems=(r,key)=>key==='entries'?r.entries:r.rows?.[key]||[];
+export function materialItems(r,source){
+  if(!r)return [];
+  return Object.keys(destinations).flatMap(key=>sectionItems(r,key)
+    .filter(e=>!source||e.source===source).map(item=>({key,item})));
+}
+export function makeMaterial(item,key=destination(item),{text,confirmed=false,independent=false,previous}={}){
+  const structured=key!=='entries'&&Object.hasOwn(groups[key],'role');
+  const body=text??organize(structured?{...item,role:''}:item);
+  const fresh=resumeEntry(item,body);
+  if(item.detached||independent)delete fresh.source;
+  if(key==='entries')return {...fresh,id:previous?.id||fresh.id,confirmed,...(item.date?{date:item.date}:{})};
+  const result={...row(key),...previous,...fresh,id:previous?.id||fresh.id,confirmed};
+  if(structured)result.role=item.role||'';
+  if('date' in result)result.date=item.date??previous?.date??'';
+  return result;
+}
+export function insertMaterial(r,item,key=destination(item),options={}){
+  const entry=makeMaterial(item,key,options);
+  if(key==='custom'&&item.type==='research'&&!r.rows.custom.length&&!r.titles.custom)r.titles.custom='科研经历';
+  sectionItems(r,key).push(entry);
+  return entry;
+}
+export function naming(r,list,fallback=''){
+  const suggested=[r.profile.name,r.profile.target].filter(v=>v?.trim()).join(' · ');
+  r.name=uniqueName(fallback?(suggested||fallback):r.name,list);
+  return r;
+}
+export const needsReview=e=>e.confirmed===false&&[e.title,e.text,e.role,e.date,e.link].some(v=>v?.trim());
+export function pendingEntries(r){
+  return materialItems(r).filter(({item,key})=>!r.hidden.includes(key)&&needsReview(item)).map(({item,key})=>({...item,key}));
+}
+export function exportDraft(r){
+  const copyDraft={...r,history:[],match:undefined,rows:{...r.rows}};
+  for(const key of Object.keys(destinations)){
+    const list=r.hidden.includes(key)?[]:sectionItems(r,key).filter(e=>e.confirmed!==false||needsReview(e));
+    if(key==='entries')copyDraft.entries=list;
+    else copyDraft.rows[key]=list;
+  }
+  return copyDraft;
+}
+export function deliveryChecks(resume,layout={warnings:[]}){
+
+  const issues=[];
+  const add=(key,message,action,required=true)=>issues.push({key,message,action,required});
+  if(!resume.profile.name.trim())add('name','请填写姓名。','填写姓名');
+  if(!reachable(resume))add('contact','请填写联系方式。','填写联系方式');
+  for(const [key,title] of Object.entries(destinations)){
+    const count=sectionItems(resume,key).filter(needsReview).length;
+    if(!count)continue;
+    const name=resume.titles?.[key]||title;
+    if(resume.hidden.includes(key))add(key,'隐藏的'+name+'仍有待核对内容，不影响本次导出。','查看隐藏经历',false);
+    else add(key,name+'有 '+count+' 段尚未确认。','核对经历');
+  }
+  for(const warning of layout.warnings){
+    if(warning.includes('图形'))add('shapes',warning,'调整图形',!warning.includes('可能遮挡正文'));
+    else if(warning.includes('首页资料'))add('name',warning,'检查基本资料');
+    else add('layout',warning,'调整版式');
+  }
+  if(!resume.profile.target.trim())add('target','未填写求职方向。','填写求职方向',false);
+  if(!resume.hidden.includes('education')&&!resume.profile.school.trim()&&!resume.rows.education.some(row=>row.title?.trim()))
+    add('education','教育背景缺少学校。','补充教育背景',false);
+  if(!['internship','projects','entries'].some(key=>!resume.hidden.includes(key)&&
+    (key==='entries'?resume.entries.some(e=>e.text.trim()):resume.rows[key].some(item=>item.text?.trim())||key==='internship'&&resume.internship.trim())))
+    add(['projects','entries','internship'].find(key=>!resume.hidden.includes(key))||'layout','还没有展示具体的项目、校园或实习经历。','补充经历',false);
+  if(!resume.hidden.includes('skills')&&!resume.rows.skills.some(row=>row.title?.trim()||row.text?.trim()))
+    add('skills','还没有列出技能和特长。','整理专业技能',false);
+  return issues;
+}
+
+export function similarMaterials(item,items){
+  const clean=s=>s.toLowerCase().replace(/[\s\p{P}]/gu,'').slice(0,600);
+  const title=clean(item.title),text=clean(item.raw);
+  if(text.length<8&&title.length<4)return [];
+  const grams=t=>new Set(Array.from({length:Math.max(0,t.length-2)},(_,i)=>t.slice(i,i+3)));
+  const base=grams(text);
+  return items.filter(other=>{
+    if(other.id===item.id)return false;
+    if(title.length>=4&&clean(other.title)===title)return true;
+    if(text.length<8)return false;
+    const next=grams(clean(other.raw));
+    let overlap=0;
+    for(const g of next)if(base.has(g))overlap++;
+    return 2*overlap/(base.size+next.size)>=.78;
+  }).slice(0,3);
+}

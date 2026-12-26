@@ -1,4 +1,4 @@
-import {duplicate,snapshot,importTemplate,sections,groups,types,questions,normalizeDraft,templates} from './model.js';
+import {copy,materialItems,uid,uniqueName,snapshot,importTemplate,sections,groups,types,questions,normalizeDraft,templates} from './model.js';
 function requireValid(value){if(!value)throw Error('无法读取此备份，请选择简历工坊导出的完整 JSON 文件。');}
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(x)&&!(x in Object.prototype);
 const date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
@@ -23,7 +23,7 @@ function content(r){
  importTemplate({...r.style,schema:1});
  normalizeDraft(r);
  for(const k of Object.keys(groups))list(r.rows[k],row=>{
-   requireValid(strings(row)&&Object.keys(groups[k]).every(key=>typeof row[key]==='string'));
+   requireValid(strings({...row,confirmed:""})&&(row.confirmed===undefined||typeof row.confirmed==="boolean")&&Object.keys(groups[k]).every(key=>typeof row[key]==='string'));
  });
  list(r.entries,e=>requireValid(typeof e.title==='string'&&typeof e.text==='string'&&(!e.source||id(e.source))));
  list(r.shapes,s=>{
@@ -75,21 +75,131 @@ export function planRestore(text,local){
  changes.favorites=[...fav];
  const added=counts.reduce((a,b)=>a+b,0)+Number(Boolean(changes.wizard))+fav.size-previous;
  const summary='简历 '+counts[0]+' 份，经历 '+counts[1]+' 条，模板 '+counts[2]+' 款'+(changes.wizard?'，分步草稿 1 份':'')+(fav.size>previous?'，收藏 '+(fav.size-previous)+' 项':'')+'。';
- const existing=new Map(local.drafts.map(d=>[d.id,d]));
- const conflicts=x.drafts.filter(d=>existing.has(d.id)&&JSON.stringify(existing.get(d.id))!==JSON.stringify(d))
-   .map(incoming=>({incoming,current:existing.get(incoming.id)}));
+ const conflicts=[];
+ for(const key of ['drafts','library','custom']){
+   const existing=new Map(local[key].map(item=>[item.id,item]));
+   for(const incoming of x[key]){
+     const current=existing.get(incoming.id);
+     if(current&&JSON.stringify(current)!==JSON.stringify(incoming))conflicts.push({key,incoming,current});
+   }
+ }
+ if(x.wizard&&local.wizard&&JSON.stringify(x.wizard)!==JSON.stringify(local.wizard))
+   conflicts.push({key:'wizard',incoming:x.wizard,current:local.wizard});
  function resolve(choices){
-   const drafts=changes.drafts.slice();
-   conflicts.forEach(({incoming,current},i)=>{
-     if(choices[i]==='copy'){
-       const copy=duplicate(incoming,incoming.name+'（备份）');
-       copy.history=incoming.history;
-       drafts.push(copy);
-     }else if(choices[i]==='replace'){
-       drafts[drafts.indexOf(current)]={...incoming,history:[snapshot(current,'合并备份前'),...current.history,...incoming.history.filter(h=>!current.history.some(v=>v.id===h.id))]};
+   const result={...changes,drafts:[...changes.drafts],library:[...changes.library],custom:[...changes.custom]};
+   const remap={library:new Map(),custom:new Map(),drafts:new Map()};
+   const imported=new Set(result.drafts.slice(local.drafts.length));
+   conflicts.forEach(({key,incoming,current},i)=>{
+     const choice=choices[i];
+     if(key==='wizard'){
+       if(choice==='replace')result.wizard=incoming;
+       return;
+     }
+     const list=result[key];
+     if(choice==='copy'){
+       const item=structuredClone(incoming);
+       item.id=uid();
+       remap[key].set(incoming.id,item.id);
+       if(key==='library')item.title=(item.title||types[item.type])+'（备份）';
+       else if(key==='custom'){
+         const base=item.name.slice(0,38)+'（备份）';
+         item.name=uniqueName(base,list);
+       }else item.name=uniqueName(item.name+'（备份）',list);
+       if(key==='drafts'){
+         item.parentId=current.id;item.archived=false;
+         imported.add(item);
+       }
+       list.push(item);
+     }else if(choice==='replace'){
+       let item=incoming;
+       if(key==='drafts'){
+         item={...incoming,parentId:current.parentId,history:[snapshot(current,'合并备份前'),...current.history,...incoming.history.filter(h=>!current.history.some(v=>v.id===h.id))]};
+         imported.add(item);
+       }
+       list[list.indexOf(current)]=item;
      }
    });
-   return {...changes,drafts};
+   result.drafts=result.drafts.map(d=>{
+     if(!imported.has(d))return d;
+     const r=structuredClone(d);
+     const previous=local.drafts.find(v=>v.id===r.id);
+     const oldIds=new Set(previous?.history.map(h=>h.id));
+     const incomingHistory=r.history.filter((h,i)=>!(previous&&i===0)&&!oldIds.has(h.id));
+     return rebindDraft(r,remap,incomingHistory);
+   });
+   result.favorites=[...new Set([...(local.favorites||[]),...(Array.isArray(x.favorites)?x.favorites:[])
+     .filter(id=>allowed.has(id)).map(id=>remap.custom.get(id)||id)])];
+   if(result.wizard){
+     const w=result.wizard=structuredClone(result.wizard);
+     for(const entry of [...w.entries,...(w.removed||[]).map(v=>v.entry)]){
+       const old=entry.id,next=remap.library.get(old);
+       if(!next||entry.detached)continue;
+       entry.id=next;
+       for(const list of [w.review,w.prompts])if(Object.hasOwn(list,old)){
+         list[next]=list[old];delete list[old];
+       }
+     }
+     requireValid(new Set(w.entries.map(e=>e.id)).size===w.entries.length);
+   }
+   for(const [key,ids] of Object.entries(remap)){
+     const present=new Set(result[key].map(v=>v.id));
+     requireValid([...ids.values()].every(id=>present.has(id)));
+   }
+   return result;
  }
  return {changes,summary,skipped,added,conflicts,resolve};
+}
+
+// Allow older, indented JSON files. Measure the compact merged workspace separately.
+export const backupLimit=40*1024*1024;
+export const workspaceLimit=16*1024*1024-4096;
+export function backupBlob(data){
+ const {schema=1,drafts,library,custom,wizard,favorites}=data;
+ return new Blob([JSON.stringify({schema,drafts,library,custom,wizard,favorites})],{type:'application/json'});
+}
+export function checkMerge(data,changes){
+ const size=new Blob([JSON.stringify({...data,...changes})]).size;
+ if(size>workspaceLimit)throw Error('合并后超出工作区容量，请减少副本或清理不需要的记录后重试。当前资料未修改。');
+ return size;
+}
+
+// Rebind only restored records. Existing drafts and local snapshots keep their own references.
+export function rebindDraft(draft,maps,versions=draft.history){
+  const parent=maps.drafts.get(draft.parentId);
+  if(parent&&parent!==draft.id)draft.parentId=parent;
+  for(const part of [draft,...versions.map(h=>h.content)]){
+    part.id=draft.id;
+    part.parentId=draft.parentId;
+    for(const {item} of materialItems(part)){
+      if(maps.library.has(item.source))item.source=maps.library.get(item.source);
+    }
+    if(maps.custom.has(part.template)){
+      part.template=maps.custom.get(part.template);
+      part.style.id=part.template;
+    }
+  }
+  return draft;
+}
+export function trashChanges(data,selected,decisions,purge=false){
+  const done=new Set(),changes={},maps={library:new Map(),drafts:new Map(),custom:new Map()},restoredDrafts=[];
+  for(const {kind,item,id} of selected){
+    if(!purge){
+      const list=changes[kind]??=[...data[kind]];
+      let restored=copy(item);
+      if(list.some(r=>r.id===item.id)){
+        if(decisions.get(id)!=='copy')continue;
+        restored.id=uid();maps[kind].set(item.id,restored.id);
+        if(kind==='drafts'){
+          restored.name=uniqueName((item.name||'未命名简历')+'（恢复副本）',list);
+          restored.parentId=item.id;
+        }else restored.title=(item.title||types[item.type])+'（恢复副本）';
+      }
+      list.unshift(restored);
+      if(kind==='drafts')restoredDrafts.push(restored);
+    }
+    done.add(id);
+  }
+  for(const restored of restoredDrafts)rebindDraft(restored,maps);
+  changes.trash=data.trash.filter(t=>!done.has(t.id));
+  return changes;
 }

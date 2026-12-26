@@ -106,3 +106,17 @@ test('版本比较忽略保存时间，精准定位内容与版式差异',()=>{
   assert.equal(restore(r,version).archived,true);
   assert.equal(duplicate(r,'新副本').archived,false);
 });
+
+test('历史版本逐项比较经历、项目和岗位匹配，忽略重新分析的时间',()=>{
+  const r=draft();
+  const v=snapshot(r);
+  r.rows.projects.push(row('projects'));
+  r.rows.awards.push(row('awards'));
+  r.match={text:'运营',at:'2026-01-01',score:30,source:'实习',matched:[],missing:['运营']};
+  assert.deepEqual(changedSections(r,v.content),['项目经历','获奖情况','岗位匹配']);
+  const previous=snapshot(r);
+  r.match.at='2026-01-02';
+  assert.deepEqual(changedSections(r,previous.content),[]);
+  delete r.match;
+  assert.deepEqual(changedSections(r,previous.content),['岗位匹配']);
+});

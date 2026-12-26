@@ -132,8 +132,10 @@ export function paginate(resume) {
     })) warnings.add(`图形 ${i+1} 可能遮挡正文。`);
     if (shape.type==='text' && node.scrollHeight>node.clientHeight+1) warnings.add(`图形 ${i+1} 的文本框高度不足。`);
   });
+  const last=body.lastElementChild;
+  const lastFill=last?Math.min(1,Math.max(0,(last.getBoundingClientRect().bottom-body.getBoundingClientRect().top)/body.clientHeight)):0;
   measure.remove();
-  return {pages, warnings:[...warnings], count:pages.childElementCount};
+  return {pages,lastFill, warnings:[...warnings], count:pages.childElementCount};
 }
 
 export function showPages(container, result, zoom=1) {

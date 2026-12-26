@@ -1,3 +1,4 @@
+import {trashChanges,backupBlob} from './restore.js';
 import * as model from './model.js';
 import {session,persist,retryPersist,decorate,onInterviewAccepted,discardInterview} from './services.js';
 import * as view from './views.js';
@@ -132,20 +133,59 @@ function navigate(to) {
   if (location.hash==='#'+to) route();
   else location.hash=to;
 }
+const workingKey=storageKey+':working:'+(session.id||'guest');
+let workingId='',deliveryId='';
+try{workingId=localStorage.getItem(workingKey)||'';}catch{}
+if(!data.drafts.some(r=>r.id===workingId&&!r.archived))workingId='';
+if(workingId)filter.selected=workingId;
+function selectWorkingDraft(id){
+  workingId=id||'';
+  try{
+    if(workingId)localStorage.setItem(workingKey,workingId);
+    else localStorage.removeItem(workingKey);
+  }catch{}
+  if(workingId)filter.selected=workingId;
+}
+function workingDraft(){
+  return data.drafts.find(r=>r.id===workingId&&!r.archived);
+}
+const editorKey=id=>workingKey+':editor:'+id;
+function rememberEditor(){
+  if(page!=='editor'||!current()||current().archived)return;
+  const scroll=root.querySelector('.editing')?.scrollTop||0;
+  const preview=root.querySelector('#editor-preview')?.scrollTop||0;
+  try{sessionStorage.setItem(editorKey(activeId),JSON.stringify({panel,zoom,fitSheet,scroll,preview}));}catch{}
+}
+window.addEventListener('pagehide',rememberEditor);
 function route() {
+  rememberEditor();
   notice.hidden=true;
   closeDialog();
   const oldPage=page;
+  let resumeScroll=0;
+  if(oldPage!=='library')libraryFilter.target='';
   const oldTab=root.querySelector('.sidebar [aria-current]');
   const oldLeft=oldTab?.getBoundingClientRect().left;
   const fromNavigation=document.activeElement.closest('.sidebar nav a');
   const [next,id]=location.hash.slice(1).split('/');
   const previous=activeId;
   page=extensions&&(!next||next==='workbench')?'workbench':Object.hasOwn(view.tabs,next)?next:'home';
+  if(page==='home'&&['workbench','editor'].includes(oldPage)){
+    filter.archived=!data.drafts.some(r=>!r.archived)&&data.drafts.length>0;
+    filter.query='';
+  }
+  if(next==='create')page='create';
   if (next==='wizard' && w()) page='wizard';
-  if (next==='editor' && data.drafts.some(r=>r.id===id)) {
-    page='editor'; activeId=id;
-    if (previous!==id) {previewPosition=0;panel='profile'; fitSheet=false;zoom=1;compactPane='edit';}
+  if (next==='editor' && data.drafts.some(r=>r.id===id&&!r.archived)) {
+    page='editor'; activeId=id;selectWorkingDraft(id);
+    if(previous!==id||oldPage!=='editor'){
+      let state={};
+      try{state=JSON.parse(sessionStorage.getItem(editorKey(id)))||{};}catch{}
+      previewPosition=Number(state.preview)||0;
+      panel=Object.hasOwn(view.panels,state.panel)?state.panel:'profile';
+      fitSheet=!!state.fitSheet;zoom=Math.max(.55,Math.min(2,Number(state.zoom)||1));compactPane='edit';
+      if(!requestedPanel)resumeScroll=Number(state.scroll)||0;
+    }
   }
   if(page==='editor' && requestedPanel){panel=requestedPanel;compactPane='edit';}
   requestedPanel='';
@@ -153,10 +193,16 @@ function route() {
   if(page==='templates'){
     const latest=data.drafts.filter(r=>!r.archived).sort((a,b)=>b.updated.localeCompare(a.updated))[0];
     const requested=data.drafts.find(r=>r.id===id&&!r.archived);
-    templateSource=requested?.id??(oldPage==='editor'?activeId:(latest && hasPreviewContent(latest)?latest.id:''));
+    templateSource=requested?.id??workingDraft()?.id??(latest && hasPreviewContent(latest)?latest.id:'');
   }
   window.scrollTo(0,0);
   render();
+  if(resumeScroll&&page==='editor')root.querySelector('.editing').scrollTop=resumeScroll;
+  if(deliveryId){
+    const show=page==='editor'&&activeId===deliveryId;
+    deliveryId='';
+    if(show){showDownload();return;}
+  }
   const main=root.querySelector('main');
   const tab=root.querySelector('.sidebar [aria-current]');
   if(!tab)return;
@@ -213,7 +259,8 @@ function render(openShape='') {
   if(oldPreview?.clientWidth && oldPreview.dataset.owner===activeId)previewPosition=oldPreview.scrollTop;
   const expanded=[...root.querySelectorAll('.shape-detail[open]')].map(el=>el.id);
   const pages={
-    home:()=>view.home(data,allTemplates(),filter),
+    home:()=>view.versions(data,filter),
+    create:()=>view.creation(data,allTemplates()),
     workbench:()=>'<div class="workbench"></div>',
     library:()=>view.libraryView(data.library,data.drafts,libraryFilter,extensions&&location.hash==='#library/imports'),
     templates:()=>view.templateCenter(gallery(),data.drafts,templateSource,templateGroup,data.custom.length),
@@ -225,7 +272,9 @@ function render(openShape='') {
     const nav=root.querySelector('.sidebar nav');
     const bench=document.createElement('a');
     bench.href='#workbench';bench.innerHTML=icon('home',18)+'工作台';
-    if(page==='workbench'){
+    if(['workbench','editor','wizard','create'].includes(page)){
+      const back=root.querySelector('.editor-heading a,.wizard>a');
+      if(back){back.href='#workbench';back.lastChild.textContent='返回工作台';}
       nav.querySelector('[aria-current]')?.removeAttribute('aria-current');
       bench.setAttribute('aria-current','page');
     }
@@ -241,10 +290,10 @@ function render(openShape='') {
   root.querySelector('#zoom-label')?.removeAttribute('title');
   root.querySelector('[data-action=zoom-in]')?.setAttribute('aria-label','放大预览');
   root.querySelector('[data-action=zoom-out]')?.setAttribute('aria-label','缩小预览');
-  extensions?.mount({root,page,data,current,dialog,save,render,notify,openDialog,closeDialog,openResume,actions,sampleResume,layoutFor,openSection:(draft,key)=>{requestedPanel=key;
-    const pending=draft.entries.find(e=>!e.confirmed);
-    requestedField=key==='profile'?'[data-bind="ep:'+(draft.profile.name.trim()?'contact':'name')+'"]':
-      key==='entries'&&pending?'[data-entry="'+CSS.escape(pending.id)+'"] textarea':
+  extensions?.mount({root,page,data,workingId,selectWorkingDraft,current,dialog,save,render,notify,openDialog,closeDialog,openResume,addResume,actions,sampleResume,layoutFor,delivery:draft=>{deliveryId=draft.id;openResume(draft);},openSection:(draft,key,field)=>{requestedPanel=key;
+    const pending=model.pendingEntries(draft)[0];
+    requestedField=field?field:key==='profile'?'[data-bind="ep:'+(draft.profile.name.trim()?'contact':'name')+'"]':
+      pending?.key===key?'[data-entry="'+CSS.escape(pending.id)+'"] textarea':
       key==='education'?'[data-bind="ep:school"]':'';
     openResume(draft);}});
   observeSections();
@@ -253,17 +302,9 @@ function render(openShape='') {
   }
   if(page==='wizard'){updateReviewCount();guidePreview();}
   if(page==='library'&&root.querySelector('.material-detail')&&data.library.length)inspectMaterial();
-  const recent=root.querySelector('.recent-paper');
-  if(recent){
-    const resume=data.drafts.find(item=>item.id===recent.dataset.id);
-    const sheet=recent.querySelector('.recent-sheet');
-    const first=paginate(resume).pages.firstElementChild;
-    sheet.append(first);
-    if(!first.querySelector('.resume-header,.resume-block,.resume-shape')){
-      recent.hidden=true;
-      recent.closest('.recent-feature').classList.add('no-preview');
-      recent.parentElement.querySelector('.recent-meta').textContent='尚未填写，点击继续编辑开始记录。';
-    }
+  if(page==='home'&&!extensions){
+    const link=root.querySelector('.version-empty a');
+    if(link){link.href='#create';link.textContent='选择创建方式';}
   }
   if (page==='editor') {
     setCompactPane(compactPane);
@@ -458,11 +499,17 @@ function closeDialog() {if (dialog.open) dialog.close();}
 dialog.addEventListener('close',()=>{if(!dialog.open)comparison=null;});
 dialog.addEventListener('close',()=>{if (!dialog.open && modalFocus?.isConnected) modalFocus.focus();});
 function openResume(resume) {closeDialog(); navigate('editor/'+resume.id);}
-function addResume(resume) {data.drafts.unshift(resume);save();openResume(resume);}
+function addResume(resume) {
+  model.naming(resume,data.drafts);
+  data.drafts.unshift(resume);save();openResume(resume);
+}
 onInterviewAccepted((draft,source)=>{
   if(source){
     if(source!==current()||page!=='editor')return;
-    edit(r=>Object.assign(r,draft));
+    edit(r=>{
+      const history=[model.snapshot(r,'AI 整稿修改前'),...r.history];
+      Object.assign(r,model.editState(draft),{history});
+    });
     notify('修改已应用，可撤销。');
   }else{
     draft.name=draft.profile.target?draft.profile.target+'版':'对话初稿';
@@ -470,12 +517,12 @@ onInterviewAccepted((draft,source)=>{
   }
 });
 function applyTemplate(resume, template) {resume.template=template.id; resume.style={...template};}
-function recordEdit(r) {
+function recordEdit(r,rename=false) {
   redo.delete(r.id);
   const redoButton=root.querySelector('[data-action=redo]');
   if(redoButton)redoButton.disabled=true;
   const items=undo.get(r.id) || [];
-  items.push(model.snapshot(r).content);
+  items.push(model.editState(r,rename));
   undo.set(r.id,items.slice(-35));
   const control=root.querySelector('[data-action=undo]');
   if(control)control.disabled=false;
@@ -522,15 +569,15 @@ function guidePreview(){
     const box=root.querySelector('#guide-preview');
     if(!box?.clientWidth||!w())return;
     const {profile,entries,review,step}=w();
-    const content=entries.filter(e=>e.raw.trim()&&(step!==3||review[e.id]?.choice!=='skip'))
-      .map(e=>model.resumeEntry(e,step===3?review[e.id]?.text:undefined));
+    const content=entries.filter(e=>e.raw.trim()&&(step!==3||review[e.id]?.choice!=='skip'));
     const empty=!content.length&&!Object.values(profile).some(s=>s.trim());
     if(empty&&step===3){
       box.previousElementSibling.textContent='初稿预览';
       box.textContent='尚未选择要写入简历的经历。';
       return;
     }
-    const draft=empty?sampleResume():model.draft('',profile,content);
+    const draft=empty?sampleResume():model.draft('',profile);
+    for(const e of content)model.insertMaterial(draft,e,model.destination(e),{text:step===3?review[e.id]?.text:undefined});
     const layout=paginate(draft);
     box.previousElementSibling.textContent=(empty?'示例简历':'初稿预览')+' · '+layout.count+' 页';
     const top=box.scrollTop;
@@ -543,7 +590,8 @@ function inspectMaterial(id){
   const item=visible.find(e=>e.id===id)||visible[0];
   const detail=root.querySelector('.material-detail');
   detail.hidden=!item;
-  detail.innerHTML=item?view.materialDetail(item,data.drafts):'';
+  const target=data.drafts.find(d=>!d.archived&&d.id===libraryFilter.target)||workingDraft();
+  detail.innerHTML=item?view.materialDetail(item,data.drafts,'course',target?.id):'';
   updateMaterialAction();
   root.querySelectorAll('[data-action=inspect-material]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.id===item?.id)));
 }
@@ -552,7 +600,13 @@ function updateMaterialAction(){
   const button=root.querySelector('.material-detail [data-action=use-material]');
   if(!select||!button)return;
   const draft=data.drafts.find(d=>d.id===select.value);
-  button.querySelector('span').textContent=draft?.entries.some(e=>e.source===button.dataset.id)?'查看稿中内容':'加入所选简历';
+  const linked=model.materialItems(draft,button.dataset.id)[0];
+  const section=root.querySelector('[data-bind=material-section]');
+  if(section){
+    section.disabled=!!linked;
+    section.value=linked?.key||model.destination(data.library.find(e=>e.id===button.dataset.id));
+  }
+  button.querySelector('span').textContent=linked?'查看稿中内容':'加入所选简历';
 }
 function wizardStep(next) {
   notice.hidden=true;
@@ -617,14 +671,13 @@ function finishWizard(manual=false) {
     const review=w().step===3?w().review[entry.id]:null;
     if(review?.choice==='skip')continue;
     const text=review?.text.trim()?review.text:entry.raw;
-    const item=model.resumeEntry(entry,text);
-    if(review && (review.choice==='pending'||!review.text.trim()))item.confirmed=false;
-    processed.push(item);
+    processed.push({entry,text,confirmed:!review||review.choice!=='pending'&&!!review.text.trim()});
   }
   for (const entry of entries) {
     if (!entry.detached && !data.library.some(item=>item.id===entry.id)) data.library.unshift({...entry,updated:model.now()});
   }
-  const resume=model.draft(w().profile.target.trim()?w().profile.target.trim()+'版':'通用实习简历',w().profile,processed);
+  const resume=model.draft(w().profile.target.trim()?w().profile.target.trim()+'版':'通用实习简历',w().profile);
+  for(const {entry,text,confirmed} of processed)model.insertMaterial(resume,entry,model.destination(entry),{text,confirmed});
   data.wizard=null;
   addResume(resume);
 }
@@ -691,7 +744,7 @@ function paintTemplates(){
   const stacks=[];
   root.querySelectorAll('.template-sheet').forEach((sheet,index)=>{
     const template=templates[index];
-    if(page==='home'&&index>0&&!samplePages.has(template.id)){
+    if(page==='create'&&index>0&&!samplePages.has(template.id)){
       const idle=window.requestIdleCallback||((callback)=>setTimeout(callback,0));
       idle(()=>{
         if(!sheet.isConnected)return;
@@ -717,6 +770,18 @@ function paintTemplates(){
     sheet.replaceChildren(layout.pages.firstElementChild);
     const count=sheet.closest('.template-card')?.querySelector('.sheet-count');
     if(count)count.textContent=layout.count+' 页';
+    if(card&&page==='templates'){
+      card.querySelector('.fit-note')?.remove();
+      if(source&&hasPreviewContent(source)){
+        const hint=document.createElement('small');
+        hint.className='fit-note';
+        const warning=layout.warnings.length?layout.warnings.length+' 项排版提醒':
+          layout.count>1&&layout.lastFill<.3?'末页内容较少':'';
+        hint.textContent=[template.layout==='columns'?'双栏':'单栏','末页正文占高约 '+Math.round(layout.lastFill*100)+'%',warning].filter(Boolean).join(' · ');
+        if(warning)hint.classList.add('attention');
+        card.append(hint);
+      }
+    }
     sheetObserver.observe(sheet);
   });
   const bar=root.querySelector('.compare-pages');
@@ -782,15 +847,23 @@ function showTemplate(template, imported=false) {
     ${source && !imported?button('应用到此稿','apply-template',{kind:'outline'})+button('另存为副本','copy-template',{kind:'primary',symbol:'copy'}):button('用此模板新建','new-template',{kind:imported?'outline':'primary'})}</div>`,true);
   drawComparison();
 }
+function versionOwner(){
+  if(page!=='home')return current();
+  const id=root.querySelector('.version-index [aria-pressed=true]')?.dataset.id;
+  return data.drafts.find(r=>r.id===id);
+}
 function showHistory() {
-  const r=current();
-  openDialog('版本记录',`<p>保存当前稿的内容、版式与图形。恢复旧稿时会自动保存恢复前的稿件。</p>
+  const r=versionOwner();
+  if(!r||r.archived)return;
+  const form=`<h3>${esc(r.name||'未命名简历')}</h3><p>保存当前稿的内容、版式与图形。恢复旧稿时会自动保存恢复前的稿件。</p>
     ${input('修改备注（可选）','history-note','',{placeholder:'例如 根据老师建议补充个人分工',max:300})}
     ${button('保存当前版本','save-version',{kind:'primary',symbol:'plus'})}
-    <div class="history-list"><h3>历史版本（${r.history.length}）</h3>
+  `;
+  if(page==='home')return openDialog('保存版本',form);
+  openDialog('版本记录',form+`<div class="history-list"><h3>历史版本（${r.history.length}）</h3>
     ${r.history.length?r.history.map(v=>`<div class="record"><div class="grow"><time datetime="${esc(v.at)}">${model.dateLabel(v.at)}</time>
       <strong>${esc(v.note || v.content.name || '未命名简历')}</strong>
-      <small>${esc(v.content.profile.target || '通用实习')} · ${esc(v.content.style.name)} · ${v.content.entries.length} 段校园经历</small></div>
+      <small>${esc(v.content.profile.target || '通用实习')} · ${esc(v.content.style.name)} · ${model.materialItems(v.content).length} 条记录</small></div>
       ${button('查看','view-version',{id:v.id,kind:'outline'})}</div>`).join(''):'<p class="muted">保存后，可在这里对照旧稿和恢复内容。</p>'}</div>`);
 }
 function showDownload(reset=true) {
@@ -799,26 +872,16 @@ function showDownload(reset=true) {
     const resume=model.copy(current());
     const layout=paginate(resume);
     const name=(resume.name.trim()||'未命名简历').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[ .]+$/,'') || '简历';
-    const blocking=[
-      ...(!resume.profile.name.trim()?['请填写姓名。']:[]),
-      ...(!model.reachable(resume)?['请填写联系方式。']:[]),
-      ...(resume.entries.some(e=>!e.confirmed)?['请先核对未确认的经历。']:[]),
-      ...layout.warnings.filter(msg=>!msg.includes('可能遮挡正文'))
-    ];
-    downloadState={layout,snapshot:resume,name:name+'.pdf',blocking};
+    const issues=model.deliveryChecks(resume,layout);
+    const blocking=issues.filter(i=>i.required).map(i=>i.message);
+    downloadState={layout,snapshot:resume,name:name+'.pdf',blocking,issues};
   }
-  const {layout,name,blocking}=downloadState;
-  const issues=[];
-  const {profile,entries}=current();
-  if(!profile.name.trim())issues.push(['name','填写姓名']);
-  if(!model.reachable(current()))issues.push(['contact','填写联系方式']);
-  if(entries.some(e=>!e.confirmed))issues.push(['entries','核对经历']);
-  if(layout.warnings.some(msg=>msg.includes('图形')))issues.push(['shapes','调整图形']);
-  const warnings=[...blocking,...layout.warnings.filter(msg=>msg.includes('可能遮挡正文'))];
-  openDialog('预览与下载',`<div class="section-head"><div><strong>${esc(name)}</strong><p>${layout.count} 页</p></div><div class="actions">${button('缩小','download-zoom-out',{kind:'text'})}<output id="download-scale">${Math.round(downloadZoom*100)}%</output>${button('放大','download-zoom-in',{kind:'text'})}</div></div>
-    ${warnings.length?`<ul class="warning">${warnings.map(msg=>`<li>${esc(msg)}</li>`).join('')}</ul>`:''}
-    <div class="actions wrap">${issues.map(([id,label])=>button(label,'fix',{id,kind:'outline'})).join('')}</div>
-    <div id="download-preview" class="preview-scroll dialog-preview"></div>
+  const {layout,name,blocking,issues}=downloadState;
+  const checklist=issues.map(({message,key,action,required})=>`<li><span>${required?'需处理':'建议'}　${esc(message)}</span>${button(action,'fix',{id:key,kind:'text'})}</li>`).join('');
+  openDialog('检查与下载',`<div class="section-head"><div><strong>${esc(name)}</strong><p>${layout.count} 页</p></div><div class="actions">${button('缩小','download-zoom-out',{kind:'text'})}<output id="download-scale">${Math.round(downloadZoom*100)}%</output>${button('放大','download-zoom-in',{kind:'text'})}</div></div>
+    ${issues.length?`<details class="delivery" open><summary>投递检查 · ${blocking.length} 项需处理，${issues.length-blocking.length} 项建议</summary><ul>${checklist}</ul></details>`:'<p class="delivery">投递检查完成，未发现缺失项或排版问题。</p>'}
+    <p class="export-note">PDF 保留当前分页和图形。${extensions?'Word 为可编辑文字版，分页可能变化，不包含自由图形和图片。':''}打印使用系统设置。</p>
+    <div id="download-preview"  class="preview-scroll dialog-preview"></div>
     <div class="dialog-actions">${button('返回编辑','close',{kind:'outline'})}${button('打印或另存 PDF','print',{kind:'outline',disabled:Boolean(blocking.length)})}${button('下载 PDF','export',{kind:'primary',symbol:'download'})}</div>`,true);
   extensions?.attachWord(dialog,downloadState.snapshot,blocking,notify);
   updateExportControl();
@@ -861,7 +924,7 @@ async function exportPdf() {
   let failed=false;
   try {
     const response=await fetch('/pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pages:state.layout.pages.outerHTML})});
-    if (!response.ok) throw Error();
+    if(!response.ok)throw Error(String(response.status));
     downloadBlob(await response.blob(),state.name);
     if(dialog.open && dialog.querySelector('#download-preview') && state===downloadState){
       const feedback=document.createElement('p');
@@ -870,11 +933,11 @@ async function exportPdf() {
       feedback.textContent='已生成 '+state.name;
       dialog.querySelector('.dialog-actions').before(feedback);
     }else if(!dialog.open)notify('PDF 已生成。');
-  } catch {failed=true;}
+  } catch(e){failed=e.message||'unknown';}
   finally {
     exporting=false;
     updateExportControl();
-    if(failed)notify('PDF 下载失败。可重试，或选择“打印或另存 PDF”。',true);
+    if(failed)notify(({'429':'另一份 PDF 正在生成，请稍后再试。','400':'当前内容无法排版，请检查简历中的图片与文字。','413':'排版文件过大，请缩小图片后再试。','503':'无法启动打印浏览器，请改用打印或另存 PDF。'})[failed]||'PDF 下载失败。可重试，或选择“打印或另存 PDF”。',true);
   }
 }
 function printPdf() {
@@ -888,10 +951,34 @@ function printPdf() {
 }
 function showLibraryForm(item) {
   libraryDraft=model.copy(item);
-  const linked=data.drafts.filter(r=>r.entries.some(e=>e.source===item.id));
-  openDialog(item.raw?'编辑经历资料':'添加经历',`${view.experienceFields(libraryDraft,'l:',true)}${linked.length?`<p>已用于 ${esc(linked.map(r=>r.name).join('、'))}。可选择要更新的稿件。</p>
-    ${linked.map(r=>`<label class="module-row"><span>${esc(r.name)}</span><input type="checkbox" value="${r.id}" name="update-resume"></label>`).join('')}`:''}
+  const linked=data.drafts.filter(r=>model.materialItems(r,item.id).length);
+  openDialog(item.raw?'编辑经历资料':'添加经历',`${view.experienceFields(libraryDraft,'l:',true)}<p class="similar-note" role="status" hidden></p>${linked.length?`<h3>关联简历 (${linked.length})</h3>
+    <p>只同步勾选的简历。同步前自动保留版本，更新后需要重新核对。已归档稿件不参与同步。</p>
+    <div class="sync-impact">${linked.map(r=>`<section>${model.materialItems(r,item.id).map(({key,item:e})=>`
+      <div class="sync-item"><label class="trash-line"><input type="checkbox" value="${esc(r.id)}" data-link="${esc(e.id)}" name="update-resume" ${r.archived?'disabled':''}><strong>${esc(r.name||'未命名简历')} · ${model.sections[key]} · 第 ${model.sectionItems(r,key).indexOf(e)+1} 段${r.archived?'（已归档）':''}</strong></label><div data-impact></div></div>`).join('')}</section>`).join('')}</div>`:''}
     <div class="dialog-actions">${button('保存资料','library-save',{kind:'primary'})}</div>`);
+  updateImpact();
+}
+function updateImpact(){
+  const note=dialog.querySelector('.similar-note');
+  if(note){
+    const similar=model.similarMaterials(libraryDraft,data.library);
+    note.hidden=!similar.length;
+    note.textContent=similar.length?'资料库中可能有相似经历　'+similar.map(e=>e.title||e.raw.slice(0,28)).join('、')+'。仍可单独保存。':'';
+  }
+  if(!dialog.querySelector('.sync-impact'))return;
+
+  for(const box of dialog.querySelectorAll('[name=update-resume]')){
+    const draft=data.drafts.find(d=>d.id===box.value);
+    const match=model.materialItems(draft,libraryDraft.id).find(({item})=>item.id===box.dataset.link);
+    if(!match)continue;
+    const linked=[match.item],next=model.makeMaterial(libraryDraft,match.key,{previous:match.item});
+    const changed=linked.some(e=>e.title!==next.title||e.text!==next.text||e.raw!==next.raw||e.role!==next.role||e.date!==next.date);
+    box.disabled=!!draft.archived||!changed;
+    if(box.disabled)box.checked=false;
+    const area=box.closest('.sync-item').querySelector('[data-impact]');
+    area.innerHTML=changed?linked.map(e=>`<div class="sync-pair"><div>稿中内容<p>${esc([e.title,e.role,e.date].filter(Boolean).join(" · "))}<br>${esc(e.text)}</p></div><div>更新后<p>${esc([next.title,next.role,next.date].filter(Boolean).join(" · "))}<br>${esc(next.text)}</p></div></div>`).join(''):'<small>与资料一致</small>';
+  }
 }
 function newShape(type, src) {
   const s={id:model.uid(),type,page:1,x:54,y:990,w:type==='line'?220:150,h:type==='line'?2:60,text:'',src};
@@ -904,7 +991,7 @@ function changeHistory(source,destination){
   const next=source.get(r.id)?.pop();
   if(!next)return;
   const stack=destination.get(r.id) || [];
-  stack.push(model.snapshot(r).content);
+  stack.push(model.editState(r,Object.hasOwn(next,'name')));
   destination.set(r.id,stack);
   const {archived}=r;
   Object.assign(r,next,{archived});
@@ -923,16 +1010,16 @@ function askDelete(collection,id){
   if(!item)return;
   const draft=collection==='drafts';
   const name=draft?(item.name.trim() || '未命名简历'):(item.title.trim() || model.types[item.type]);
-  const count=draft?item.history.length:data.drafts.filter(r=>r.entries.some(e=>e.source===id)).length;
+  const count=draft?item.history.length:data.drafts.filter(r=>model.materialItems(r,id).length).length;
   const impact=draft
-    ? '此简历'+(count?'及其 '+count+' 个历史版本':'')+'将永久删除。经历资料和其他简历会保留。'
-    : (count?'已有 '+count+' 份简历使用这条经历。':'')+'仅删除资料库中的记录，简历和填写中的副本会保留。';
+    ? '此简历'+(count?'及其 '+count+' 个历史版本':'')+'将移入回收站。经历资料和其他简历会保留。'
+    : (count?'已有 '+count+' 份简历使用这条经历。':'')+'资料将移入回收站，简历和填写中的副本会保留。';
   openDialog(draft?'删除简历？':'删除经历资料？',`
     <strong class="delete-name">${esc(name)}</strong>
     ${draft?'':'<p class="excerpt">'+esc(item.raw)+'</p>'}
-    <p>${impact}此操作无法撤销。</p>
+    <p>${impact}可在「我的简历 → 回收站」恢复。</p>
     <div class="dialog-actions">${button('取消','close',{kind:'outline'})}
-    ${button('永久删除','confirm-delete',{id,kind:'delete-confirm'})}</div>`);
+    ${button('移入回收站','confirm-delete',{id,kind:'delete-confirm'})}</div>`);
   dialog.dataset.collection=collection;
   dialog.querySelector('.dialog-actions [data-action=close]').focus();
 }
@@ -940,7 +1027,8 @@ async function deleteRecord(id){
   const key=dialog.dataset.collection;
   if(!dialog.open || !['drafts','library'].includes(key) || !data[key].some(item=>item.id===id))return;
   const draft=key==='drafts';
-  const changes={[key]:data[key].filter(item=>item.id!==id)};
+  const removed={id:model.uid(),kind:key,at:model.now(),item:data[key].find(item=>item.id===id)};
+  const changes={[key]:data[key].filter(item=>item.id!==id),trash:[removed,...(data.trash||[])]};
   if(!draft && data.wizard){
     changes.wizard={...data.wizard,entries:data.wizard.entries.map(e=>e.id===id?{...e,detached:true}:e)};
   }
@@ -956,6 +1044,8 @@ async function deleteRecord(id){
     undo.delete(id);
     redo.delete(id);
     if(activeId===id)activeId='';
+    try{sessionStorage.removeItem(editorKey(id));}catch{}
+    if(workingId===id)selectWorkingDraft('');
     if(templateSource===id)templateSource='';
     if(!data.drafts.length)Object.assign(filter,{query:'',archived:false});
   }else{
@@ -964,13 +1054,57 @@ async function deleteRecord(id){
   }
   render();
   root.querySelector(draft?'.filter-tab[aria-pressed=true],[data-action=blank]':'#library-search,[data-action=library-new]')?.focus({preventScroll:true});
-  notify(draft?'简历已删除':'经历资料已删除');
+  notify('已移入回收站',false,()=>applyTrash([removed.id],false));
 }
+async function applyTrash(ids,purge){
+  const selected=(data.trash||[]).filter(t=>ids.includes(t.id)&&['drafts','library'].includes(t.kind));
+  if(!selected.length||selected.length!==ids.length)return;
+  const decisions=new Map([...dialog.querySelectorAll('[data-conflict]')].map(el=>[el.dataset.conflict,el.value]));
+  const changes=trashChanges(data,selected,decisions,purge);
+  const completed=selected.filter(t=>!changes.trash.includes(t));
+  if(!completed.length){notify('已跳过全部冲突，回收站记录保持不变。',true);return;}
+  const previous=Object.fromEntries(Object.keys(changes).map(k=>[k,data[k]]));
+  root.inert=true;dialog.inert=true;
+  let saved;
+  try{saved=await save(changes);}finally{root.inert=false;dialog.inert=false;}
+  if(!saved){Object.assign(data,previous);notify('操作未保存，原记录仍保留。',true);return;}
+  closeDialog();
+  const restored=!purge&&changes.drafts?.[0];
+  if(restored){
+    Object.assign(filter,{query:'',archived:!!restored.archived,selected:restored.id});
+    if(!restored.archived)selectWorkingDraft(restored.id);
+  }
+  if(!purge&&changes.library)Object.assign(libraryFilter,{type:'',query:''});
+  render();
+  notify((purge?'已永久删除 ':'已恢复 ')+completed.length+' 条记录'+(selected.length>completed.length?'，跳过 '+(selected.length-completed.length)+' 条冲突':''));
+}
+function showTrash(){
+  openDialog('回收站',view.trashList(data.trash||[],data));
+  const all=dialog.querySelector('[data-all-trash]');
+  if(!all)return;
+  const boxes=[...dialog.querySelectorAll('[name=trash-item]')];
+  const update=()=>{
+    const n=boxes.filter(b=>b.checked).length;
+    all.checked=n===boxes.length;all.indeterminate=n>0&&!all.checked;
+    for(const b of boxes){
+      const select=b.closest('.trash-record').querySelector('select');
+      if(select)select.disabled=!b.checked;
+    }
+    dialog.querySelector('[data-picked]').textContent='已选 '+n+' 项';
+    dialog.querySelectorAll('[data-action=trash-restore],[data-action=trash-remove]').forEach(b=>b.disabled=!n);
+  };
+  all.onchange=()=>{boxes.forEach(b=>b.checked=all.checked);update();};
+  boxes.forEach(b=>b.onchange=update);update();
+}
+const pickedTrash=()=>[...dialog.querySelectorAll('[name=trash-item]:checked')].map(b=>b.value);
+
 function archiveDraft(id,archived,undoing=false){
   const r=data.drafts.find(draft=>draft.id===id);
   r.archived=archived;
-  if(data.drafts.length===1)Object.assign(filter,{archived,query:''});
+  if(data.drafts.length===1||!archived)Object.assign(filter,{archived,query:undoing?filter.query:'',selected:id});
+  if(!archived)selectWorkingDraft(id);
   if(archived && activeId===id)activeId='';
+  if(archived&&workingId===id)selectWorkingDraft('');
   save();
   render();
   if(!saveError)notify(archived?'简历已归档':'已恢复到全部简历',false,
@@ -1031,6 +1165,16 @@ const actions={
   'draft-delete'(id){askDelete('drafts',id);},
   'library-delete'(id){askDelete('library',id);},
   'confirm-delete':deleteRecord,
+  trash:showTrash,
+  'trash-restore'(){return applyTrash(pickedTrash(),false);},
+  'trash-remove'(){
+    const ids=pickedTrash();
+    if(!ids.length)return;
+    openDialog('永久删除所选记录？',`<p>将删除 ${ids.length} 条记录及其历史版本，无法撤销。</p>
+      <div class="dialog-actions">${button('取消','trash',{kind:'outline'})}<button class="button delete-confirm" data-purge>永久删除</button></div>`);
+    dialog.querySelector('[data-purge]').onclick=()=>applyTrash(ids,true);
+    dialog.querySelector('[data-action=trash]').focus();
+  },
   'sample-source'(){selectSample(null);},
   'sample-layout'(id){selectSample(id);},
   async 'retry-save'(){
@@ -1046,7 +1190,7 @@ const actions={
     location.reload();
   },
   backup(){
-    downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'简历工坊资料备份.json');
+    downloadBlob(backupBlob(data),'简历工坊资料备份.json');
   },
   'jump-preview'(){setCompactPane('preview');},
   'jump-edit'(){setCompactPane('edit');},
@@ -1059,7 +1203,7 @@ const actions={
       button.setAttribute('aria-pressed',String(button.dataset.id===id));
     });
     const list=root.querySelector('#draft-list');
-    list.innerHTML=view.draftRows(data.drafts,filter.query,filter.archived,filter.sort);
+    list.innerHTML=view.draftRows(data.drafts,filter);
     reveal(list);
   },
   'library-type'(id){
@@ -1090,8 +1234,12 @@ const actions={
   reveal(){edit(r=>r.hidden=r.hidden.filter(key=>key!==panel));},
   fix(id){
     closeDialog();
-    if(id==='entries')focusPanel(id,'[data-action="entry-confirm"]');
+    if(model.pendingEntries(current()).some(e=>e.key===id))focusPanel(id,'[data-action=entry-confirm]');
+    else if(id==='entries')focusPanel(id,'[data-action="entry-confirm"],.editing [data-action=entry-add]');
     else if(id==='shapes')focusPanel(id,'.shape-detail summary');
+    else if(id==='education')focusPanel(id,'[data-bind="ep:school"]');
+    else if(['projects','skills','internship'].includes(id))focusPanel(id,'.editing textarea,.editing [data-action=row-add]');
+    else if(id==='layout')focusPanel(id,'.editing select');
     else focusPanel('profile','[data-bind="ep:'+id+'"]');
   },
   'resume-step'(id){
@@ -1104,16 +1252,35 @@ const actions={
   'preview-recent'(id){
     const draft=data.drafts.find(item=>item.id===id);
     openDialog(esc(draft.name.trim() || '未命名简历'),`<div id="recent-preview" class="preview-scroll dialog-preview"></div>
-      <div class="dialog-actions">${button('继续编辑','open',{id,kind:'primary'})}</div>`,true);
+      <div class="dialog-actions">${draft.archived?button('关闭','close'):button('在工作台编辑','open',{id,kind:'primary'})}</div>`,true);
     showPages(dialog.querySelector('#recent-preview'),paginate(draft));
   },
-  'open-section'(key){
-    requestedPanel=key;
-    actions.open(root.querySelector('.recent-paper').dataset.id);
+  'group-drafts'(){
+    filter.group=!filter.group;
+    render();root.querySelector('[data-action=group-drafts]')?.focus();
+  },
+  'select-version'(id){
+    if(!filter.archived)selectWorkingDraft(id);
+    filter.selected=id;
+    const list=root.querySelector('#draft-list');
+    list.innerHTML=view.draftRows(data.drafts,filter);
+    list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+  },
+  rename(id){
+    const r=data.drafts.find(d=>d.id===id);
+    openDialog('重命名简历',input('简历名称','rename-value',r.name)+button('保存名称','rename-confirm',{id,kind:'primary'}));
+  },
+  'rename-confirm'(id){
+    const field=dialog.querySelector('[data-bind=rename-value]');
+    if(!field.value.trim()){field.value='';field.required=true;field.reportValidity();return;}
+    const r=data.drafts.find(d=>d.id===id);
+    for(const stack of [undo,redo])stack.set(id,(stack.get(id)||[]).filter(x=>!Object.hasOwn(x,'name')));
+    r.name=field.value.trim();r.updated=model.now();filter.selected=id;filter.query='';
+    save();closeDialog();render();
   },
   copy(id){
     const r=data.drafts.find(item=>item.id===id);
-    openDialog('复制简历',`${input('副本名称','copy-name',r.name+'（副本）')}${button('创建副本','copy-confirm',{id,kind:'primary'})}`);
+    openDialog('复制简历',`${input('副本名称','copy-name',model.uniqueName(r.name+'（副本）',data.drafts))}${button('创建副本','copy-confirm',{id,kind:'primary'})}`);
   },
   'copy-confirm'(id){
     const r=data.drafts.find(item=>item.id===id);
@@ -1213,42 +1380,57 @@ const actions={
   'use-material'(id){
     const item=data.library.find(e=>e.id===id);
     if(!item)return;
-    const selected=root.querySelector('[data-bind=material-draft]')?.value||root.querySelector('.recent-paper')?.dataset.id;
+    const selected=root.querySelector('[data-bind=material-draft]')?.value||root.querySelector('.workbench')?.dataset.draft;
     const draft=data.drafts.find(d=>d.id===selected&&!d.archived);
-    const existing=draft?.entries.find(e=>e.source===id);
-    let entry=existing;
-    if(!entry){
-      entry={...model.resumeEntry(item),confirmed:false};
-      if(draft){
-        recordEdit(draft);
-        draft.entries.push(entry);
-        draft.updated=model.now();
-        save();
-      }
-    }
-    requestedPanel='entries';
+    const target=draft||model.draft(item.title||model.types[item.type]);
+    const found=model.materialItems(target,id)[0];
+    const key=found?.key||root.querySelector('[data-bind=material-section]')?.value||model.destination(item);
+    if(!found&&draft)recordEdit(draft);
+    const entry=found?.item||model.insertMaterial(target,item,key);
+    if(!found&&draft){draft.updated=model.now();save();}
+    requestedPanel=key;
+    requestedField='[data-entry="'+CSS.escape(entry.id)+'"] textarea';
     if(draft)openResume(draft);
-    else addResume(model.draft(item.title||model.types[item.type],model.emptyProfile(),[entry]));
-    window.addEventListener('hashchange',()=>{
-      root.querySelector('.editing [data-entry="'+CSS.escape(entry.id)+'"] textarea')?.focus();
-    },{once:true});
+    else addResume(target);
   },
   'library-new'(type){showLibraryForm(model.experience(type || libraryFilter.type || 'course'));},
   'library-edit'(id){showLibraryForm(data.library.find(e=>e.id===id));},
-  'library-save'(){
+  async 'library-save'(){
     if (!libraryDraft.raw.trim()) {notify('请填写经历描述。',true);return;}
     const entry={...libraryDraft,updated:model.now()};
-    const index=data.library.findIndex(e=>e.id===entry.id);
-    if (index<0) data.library.unshift(entry); else data.library[index]=entry;
-    const selected=[...dialog.querySelectorAll('[name=update-resume]:checked')].map(el=>el.value);
-    data.drafts.filter(r=>selected.includes(r.id)).forEach(r=>{
-      recordEdit(r);
-      r.entries=r.entries.map(item=>item.source===entry.id?{...model.resumeEntry(entry),id:item.id,confirmed:false}:item);
-      r.updated=model.now();
+    const library=[...data.library];
+    const index=library.findIndex(e=>e.id===entry.id);
+    if(index<0)library.unshift(entry);else library[index]=entry;
+    const selected=[...dialog.querySelectorAll('[name=update-resume]:checked:enabled')];
+    const affected=[];
+    const drafts=data.drafts.map(r=>{
+      const chosen=new Set(selected.filter(el=>el.value===r.id).map(el=>el.dataset.link));
+      if(r.archived||!chosen.size)return r;
+      affected.push(r);
+      const history=[model.snapshot(r,'同步资料前 · '+(entry.title||model.types[entry.type])),...r.history];
+      const updated={...r,history,updated:model.now(),rows:{...r.rows}};
+      for(const key of Object.keys(model.destinations)){
+        const items=model.sectionItems(r,key).map(item=>chosen.has(item.id)&&item.source===entry.id?
+          model.makeMaterial(entry,key,{previous:item}):item);
+        if(key==='entries')updated.entries=items;
+        else updated.rows[key]=items;
+      }
+      return updated;
     });
+    const previous={library:data.library,drafts:data.drafts};
+    dialog.inert=true;
+    let saved;
+    try{saved=await save({library,drafts});}finally{dialog.inert=false;}
+    if(!saved){
+      Object.assign(data,previous);
+      notify('未能保存，关联简历未更新。请检查存储空间或其他窗口的修改。',true);
+      return;
+    }
+    affected.forEach(draft=>recordEdit(draft));
     libraryFilter.query='';
     if(libraryFilter.type)libraryFilter.type=entry.type;
-    save(); closeDialog();render();
+    closeDialog();render();
+    if(affected.length)notify('已同步 '+affected.length+' 份简历，修改前的版本已保留。');
   },
   reuse(){
     openDialog('复用经历资料',data.library.length?data.library.map(item=>`<div class="record"><div class="grow"><strong>${esc(item.title || model.types[item.type])}</strong><p class="excerpt">${esc(item.raw)}</p></div>${button('添加','reuse-confirm',{id:item.id,kind:'outline'})}</div>`).join(''):'<p>资料库还是空的。填写过的经历会在生成初稿后保存。</p>');
@@ -1259,8 +1441,28 @@ const actions={
       if(w().entries.some(e=>e.id===id)){notify('这段经历已添加。',true);return;}
       w().entries=w().entries.filter(e=>e.raw.trim() || e.title.trim());
       w().entries.push(model.copy(item)); save();render();
-    } else edit(r=>r.entries.push({...model.resumeEntry(item),confirmed:false}));
+    }else{
+      const existing=model.materialItems(current(),id)[0]?.item;
+      if(existing){
+        openDialog('已引用这条经历',`<p>当前稿已包含「${esc(existing.title)}」。独立副本不会接收资料库的同步更新。</p>
+        <div class="dialog-actions">${button('添加独立副本','reuse-independent',{id,kind:'outline'})}${button('定位已有经历','locate-entry',{id:existing.id,kind:'primary'})}</div>`);
+        return;
+      }
+      edit(r=>model.insertMaterial(r,item,panel));
+    }
     closeDialog();
+  },
+  'locate-entry'(id){
+    const key=model.materialItems(current()).find(x=>x.item.id===id)?.key||panel;
+    closeDialog();focusPanel(key,'[data-entry="'+CSS.escape(id)+'"] textarea');
+  },
+  'reuse-independent'(id){
+    edit(r=>model.insertMaterial(r,data.library.find(e=>e.id===id),panel,{independent:true}));
+    closeDialog();
+  },
+  'detach-entry'(id){
+    edit(r=>{delete model.sectionItems(r,panel).find(e=>e.id===id).source;});
+    notify('已解除关联，内容保留在简历中。可撤销。');
   },
   'template-preview'(id){showTemplate(allTemplates().find(t=>t.id===id));},
   'compare-option'(id){
@@ -1303,6 +1505,7 @@ const actions={
   'apply-template'(){
     const draft=comparison.source;
     recordEdit(draft);
+    draft.history.unshift(model.snapshot(draft,'更换模板前'));
     applyTemplate(draft,pendingTemplate);
     draft.updated=model.now();
     save();
@@ -1340,7 +1543,7 @@ const actions={
     edit(r=>r.rows[key]=r.rows[key].filter(item=>item.id!==id));
   },
   'entry-remove'(id){edit(r=>r.entries=r.entries.filter(e=>e.id!==id));},
-  'entry-confirm'(id){edit(r=>r.entries.find(e=>e.id===id).confirmed=true);},
+  'entry-confirm'(id){edit(r=>model.sectionItems(r,panel).find(e=>e.id===id).confirmed=true);},
   'section-up'(id){moveEditorRow('section',id,-1);},
   'section-down'(id){moveEditorRow('section',id,1);},
   'shape-add'(id){
@@ -1357,21 +1560,36 @@ const actions={
   redo(){changeHistory(redo,undo);},
   history:showHistory,
   'save-version'(){
-    const r=current();
+    const r=versionOwner();
     r.history.unshift(model.snapshot(r,dialog.querySelector('[data-bind=history-note]').value.trim()));
-    save();showHistory();
+    save();
+    if(page==='home'){filter.selected=r.id;closeDialog();render();}
+    else showHistory();
+  },
+  'compare-drafts'(){
+    const r=versionOwner();
+    view.compareVersions({dialog,openDialog},'对比简历',[r,...data.drafts.filter(d=>d!==r)].map(d=>({content:d,label:d.name+(d.archived?'（已归档）':'')})),0,1);
+  },
+  'compare-history'(){
+    const history=versionOwner().history;
+    view.compareVersions({dialog,openDialog},'比较历史版本',history.map((v,i)=>({content:v.content,label:'V'+(history.length-i)+' · '+(v.note||model.dateLabel(v.at))})),1,0);
   },
   'view-version'(id){
-    const v=current().history.find(item=>item.id===id);
-    const changes=model.changedSections(current(),v.content);
-    openDialog('历史版本',`<p>${changes.length?'与当前稿有差异的内容包括 '+changes.join('、'):'内容与当前稿一致。'}</p><p>${model.dateLabel(v.at)}　${esc(v.note)}</p><div class="preview-scroll dialog-preview" id="version-preview"></div>
-      <div class="dialog-actions">${button('返回记录','history',{kind:'outline'})}${button('恢复此版本','restore',{id,kind:'primary'})}</div>`,true);
+    const owner=versionOwner();
+    const v=owner.history.find(item=>item.id===id);
+    const diff=model.differences(v.content,owner),changes=diff.sections;
+    const matchLabel=m=>m&&!m.ruleVersion?'旧版分析，请重新评估':m?.assessable===false?'暂无法评估':m?`覆盖率 ${Number(m.score)}% · ${esc(m.text.slice(0,70))}${m.text.length>70?'…':''}`:'未分析';
+    const difference=changes.includes('岗位匹配')?`<p>当前稿　${matchLabel(owner.match)}<br>历史稿　${matchLabel(v.content.match)}</p>`:'';
+    openDialog('历史版本',`<p>${changes.length?'与当前稿有差异的内容包括 '+changes.join('、'):'内容与当前稿一致。'}</p>${difference}<p>${model.dateLabel(v.at)}　${esc(v.note)}</p>${view.textChanges(v.content,owner,'历史版本','当前稿',diff)}<div class="preview-scroll dialog-preview" id="version-preview"></div>
+      ${owner.archived?'':'<fieldset class="restore-options"><legend>恢复正文与版式时</legend><label><input type="checkbox" id="restore-name"> 同时恢复稿件名称</label><label><input type="checkbox" id="restore-job"> 同时恢复求职方向和岗位分析</label></fieldset>'}
+      <div class="dialog-actions">${button('返回记录',page==='home'?'close':'history',{kind:'outline'})}${owner.archived?'':button('恢复此版本','restore',{id,kind:'primary'})}</div>`,true);
     showPages(dialog.querySelector('#version-preview'),paginate(v.content),0.82);
   },
   restore(id){
-    const r=current(),v=r.history.find(item=>item.id===id);
-    recordEdit(r);
-    data.drafts[data.drafts.indexOf(r)]=model.restore(r,v);save();closeDialog();render();
+    const r=versionOwner(),v=r.history.find(item=>item.id===id);
+    if(r.archived)return;
+    filter.selected=r.id;filter.query='';undo.delete(r.id);redo.delete(r.id);
+    data.drafts[data.drafts.indexOf(r)]=model.restore(r,v,{name:dialog.querySelector("#restore-name")?.checked,job:dialog.querySelector("#restore-job")?.checked});save();closeDialog();render();
     notify('已恢复历史版本。恢复前的稿件已记录。');
   },
   'zoom-in'(){fitSheet=false;zoom=Math.min(2,zoom+.15);refreshPreview(true);},
@@ -1382,8 +1600,15 @@ const actions={
   export:exportPdf,
   print:printPdf
 };
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  const menu=root.querySelector('.manage-menu[open]');
+  if(menu){menu.open=false;menu.querySelector('summary').focus();}
+});
 document.addEventListener('click',event=>{
   const action=event.target.closest('[data-action]');
+  const menu=root.querySelector('.manage-menu[open]');
+  if(menu&&(!menu.contains(event.target)||action))menu.open=false;
   if(action && !action.disabled) {
     const kind=action.dataset.action;
     if(kind==='row-remove' || kind==='entry-remove' || kind==='shape-remove'){
@@ -1421,7 +1646,7 @@ document.addEventListener('input',event=>{
   }
   if(el.id==='draft-search' || el.id==='draft-sort'){
     filter[el.id==='draft-search'?'query':'sort']=el.value;
-    root.querySelector('#draft-list').innerHTML=view.draftRows(data.drafts,filter.query,filter.archived,filter.sort);
+    root.querySelector('#draft-list').innerHTML=view.draftRows(data.drafts,filter);
     return;
   }
   if(!key)return;
@@ -1433,7 +1658,11 @@ document.addEventListener('input',event=>{
     if(scope==='w'){
       const entry=w().entries.find(e=>e.id===id);
       entry[field]=value;
-      if(field==='type')view.refreshExample(el.closest('section'),value);
+      if(field==='type'){
+        delete entry.destination;
+        el.closest('section').querySelector('[data-bind$=":destination"]').value=model.destination(entry);
+        view.refreshExample(el.closest('section'),value);
+      }
       if(field==='raw' && value.trim())notice.hidden=true;
     }
     if(scope==='review'){
@@ -1454,12 +1683,13 @@ document.addEventListener('input',event=>{
   }
   if(scope==='l'){
     libraryDraft[id]=value;
+    updateImpact();
     if(id==='type')view.refreshExample(dialog,value);
     return;
   }
   if(!['ep','row','title','draft','entry','style','visible','shape','template'].includes(scope))return;
   const r=current();
-  if (lastEdit!==key || event.inputType==='insertReplacementText' || ['template','visible'].includes(scope)){recordEdit(r);lastEdit=key;}
+  if (lastEdit!==key || event.inputType==='insertReplacementText' || ['template','visible'].includes(scope)){recordEdit(r,key==='draft:name');lastEdit=key;}
   if(scope==='ep')r.profile[id]=value;
   if(scope==='row')r.rows[panel==='profile'?'contacts':panel].find(item=>item.id===id)[field]=value;
   if(scope==='title')r.titles[id]=value;
@@ -1496,7 +1726,7 @@ document.addEventListener('focusout',event=>{
 });
 document.addEventListener('change',async event=>{
   const el=event.target;
-  if(el.dataset.bind==='material-draft')updateMaterialAction();
+  if(el.dataset.bind==='material-draft'){libraryFilter.target=el.value;updateMaterialAction();}
   if(el.id==='template-group'){
     templateGroup=el.value;render();
     root.querySelector('#template-group').focus({preventScroll:true});
